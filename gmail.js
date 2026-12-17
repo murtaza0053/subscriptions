@@ -2,7 +2,7 @@
 // Nothing leaves the phone: only amount, card last 4, bank and merchant are kept.
 // Written without ?. / ?? so the parser can be tested on this machine's old Node.
 var GMAIL = {
-  CLIENT_ID: '', // Google Cloud → Credentials → OAuth client ID (Web). Public value, safe to commit.
+  CLIENT_ID: '407882813884-l0lktdc75s09vbd0s661hppb0a81q5e1.apps.googleusercontent.com', // Google Cloud → Credentials → OAuth client ID (Web). Public value, safe to commit.
   SCOPE: 'https://www.googleapis.com/auth/gmail.readonly',
   QUERY: '"credit card" (spent OR debited OR used OR transaction OR txn OR purchase) -statement -"payment received" -"payment of"'
 };
