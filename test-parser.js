@@ -19,6 +19,15 @@ const T=[
 let bad=0;for(const [t,f,exp] of T){const p=parseAlert(t,f),got=p?[p.bank,p.last4,p.amount,p.merchant].join(' '):'null';if(got!==exp){bad++;console.log('FAIL',exp,'| got',got)}}
 const {categoryOf}=require('./gmail.js');
 for(const [m,c] of [['SWIGGY','Food'],['Swiggy Instamart','Groceries'],['MYNTRA','Clothes'],['FLIPKART','Shopping'],['AMAZON PRIME','Entertainment'],['Amazon Pay','Shopping'],['GAURAV JEWELLERS','Jewellery'],['RANDOM SHOP','Other']])if(categoryOf(m)!==c){bad++;console.log('FAIL category',m,categoryOf(m))}
+const {parseOrder}=require('./gmail.js');
+for(const [sub,body,from,exp] of [
+ ['Your Swiggy order was delivered','Order No: 178234567890 ... Item Total ₹310 Delivery fee ₹35 Grand Total ₹ 345.00','noreply@swiggy.in','Swiggy 345 178234567890'],
+ ['Your Instamart order is delivered','Order ID: 98765432 Instamart ... Bill Total ₹ 412','noreply@swiggy.in','Swiggy Instamart 412 98765432'],
+ ['Your Myntra order has been placed','Order ID: 1234567-8901234-56 ... Total Amount Rs. 1,299','updates@myntra.com','Myntra 1299 1234567-8901234-56'],
+ ['Your receipt from Apple.','ORDER ID MXYZ12345 ... iCloud+ with 50 GB Monthly ... TOTAL ₹ 75.00','no_reply@email.apple.com','Apple 75 MXYZ12345'],
+ ['Flat 70% off, deals from ₹199!','Shop now, prices from ₹199','offers@myntra.com','null'],
+ ['Refund processed for your order','Refund of ₹499 Total ₹499','noreply@swiggy.in','null'],
+]){const o=parseOrder(sub,body,from),got=o?[o.merchant,o.amount,o.orderId].join(' '):'null';if(got!==exp){bad++;console.log('FAIL order',exp,'| got',got)}}
 // subscription detection: monthly same-amount repeats yes, big one-off repeats no
 const {detectSubs}=require('./gmail.js'),now=Date.UTC(2026,11,17),D=n=>now-n*864e5;
 const tx=[[2,499,'NETFLIX'],[33,499,'NETFLIX'],[63,499,'NETFLIX'],[10,95000,'GAURAV JEWELLERS'],[40,95000,'GAURAV JEWELLERS'],[5,640,'SWIGGY'],[90,1200,'SWIGGY'],[20,1499,'AMAZON PRIME'],[385,1499,'AMAZON PRIME']].map(([d,a,m],i)=>({id:'t'+i,date:D(d),amount:a,merchant:m,bank:'HDFC',last4:'1234'}));

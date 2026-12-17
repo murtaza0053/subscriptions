@@ -47,7 +47,37 @@ function parseAlert(text, from) {
   return { amount: amount, last4: c ? c[1] : '????', bank: bank, merchant: merchant };
 }
 // Bump when parseAlert changes: the app then clears old spends and re-reads 12 months with the new rules.
-var PARSER_V = 3;
+var PARSER_V = 4;
+
+// Shopping / food / travel apps whose order or receipt emails count as spends. [name, sender domain]
+var SITES = [['Myntra', 'myntra.com'], ['Amazon', 'amazon.in'], ['Flipkart', 'flipkart.com'], ['Swiggy', 'swiggy.in'], ['Zomato', 'zomato.com'],
+  ['Ajio', 'ajio.com'], ['Nykaa', 'nykaa.com'], ['Meesho', 'meesho.com'], ['Blinkit', 'blinkit.com'], ['Zepto', 'zeptonow.com'],
+  ['BigBasket', 'bigbasket.com'], ['JioMart', 'jiomart.com'], ['Uber', 'uber.com'], ['Ola', 'olacabs.com'], ['Rapido', 'rapido.bike'],
+  ['BookMyShow', 'bookmyshow.com'], ['District', 'district.in'], ['MakeMyTrip', 'makemytrip.com'], ['Goibibo', 'goibibo.com'], ['IRCTC', 'irctc.co.in'],
+  ['redBus', 'redbus.in'], ['Tata CLiQ', 'tatacliq.com'], ['Lenskart', 'lenskart.com'], ['Croma', 'croma.com'], ['FirstCry', 'firstcry.com'],
+  ['Decathlon', 'decathlon.in'], ['PharmEasy', 'pharmeasy.in'], ['Tata 1mg', '1mg.com'], ['EatSure', 'eatsure.com'], ["Domino's", 'dominos.co.in'],
+  ['Apple', 'email.apple.com'], ['Google Play', 'googleplay-noreply@google.com']];
+GMAIL.ORDER_QUERY = '{' + SITES.map(function (x) { return 'from:' + x[1]; }).join(' ') + '} subject:(order OR receipt OR invoice OR booking OR trip OR ride OR delivered OR placed OR confirmed OR payment) -subject:(refund OR cancelled OR cancellation OR return OR shipped OR dispatched OR "out for delivery")';
+
+// One order / receipt email → {amount,merchant,orderId} or null. Needs a "total"-type label next to the amount,
+// so promo mails ("deals from ₹199") from the same senders never count.
+function parseOrder(subject, body, from) {
+  var site = null, f = String(from || '').toLowerCase();
+  for (var i = 0; i < SITES.length; i++) if (f.indexOf(SITES[i][1]) >= 0) { site = SITES[i][0]; break; }
+  if (!site) return null;
+  var t = (String(subject || '') + ' . ' + String(body || '')).replace(/\s+/g, ' ');
+  if (/refund|cancell?ed|cancellation|return (?:request|pickup)|has been returned/i.test(subject || '')) return null;
+  var money = '\\s*[:\\-]?\\s*(?:\\([^)]{0,30}\\)\\s*)?(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)';
+  var labels = ['grand total', 'order total', 'total paid', 'amount paid', 'you paid', 'paid', 'total amount', 'bill total', 'net amount', 'amount payable', 'total'];
+  var am = null;
+  for (var j = 0; j < labels.length && !am; j++) am = t.match(new RegExp('\\b' + labels[j] + money, 'i'));
+  if (!am) return null;
+  var amount = Number(am[1].replace(/,/g, ''));
+  if (!(amount > 0)) return null;
+  var id = t.match(/order\s*(?:id|no\.?|number|#)\s*[:\-]?\s*#?\s*([A-Z0-9][A-Z0-9\-]{5,})/i);
+  if (site === 'Swiggy' && /instamart/i.test(t)) site = 'Swiggy Instamart';
+  return { amount: amount, merchant: site, orderId: id ? id[1] : '' };
+}
 
 // Spend category from the shop name. Order matters: Instamart is groceries before Swiggy is food.
 var CATS = [
@@ -106,6 +136,25 @@ function gmailToken() {
 }
 
 // Lists matching messages after a date (YYYY/MM/DD) and parses each. onProgress(done,total).
+// Gmail gives bodies as base64url; turns a message payload into plain text (text/plain preferred, else stripped HTML).
+function bodyText(payload) {
+  var plain = '', html = '';
+  (function walk(p) {
+    if (!p) return;
+    var d = p.body && p.body.data;
+    if (d) {
+      var bin = atob(d.replace(/-/g, '+').replace(/_/g, '/')), bytes = new Uint8Array(bin.length);
+      for (var k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+      var txt = new TextDecoder().decode(bytes);
+      if (p.mimeType === 'text/plain' && !plain) plain = txt; else if (p.mimeType === 'text/html' && !html) html = txt;
+    }
+    (p.parts || []).forEach(walk);
+  })(payload);
+  // DOMParser never runs scripts or loads images, so mail HTML is safe to read as text here
+  return (plain || new DOMParser().parseFromString(html, 'text/html').documentElement.textContent || '').slice(0, 8000);
+}
+
+// Lists bank alerts and app order mails after a date (YYYY/MM/DD) and parses each. onProgress(done,total).
 async function gmailSync(token, after, known, onProgress) {
   var get = async function (u) {
     var r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/' + u, { headers: { Authorization: 'Bearer ' + token } });
@@ -113,31 +162,50 @@ async function gmailSync(token, after, known, onProgress) {
     if (!r.ok) throw new Error('Gmail answered ' + r.status);
     return r.json();
   };
-  var q = encodeURIComponent(GMAIL.QUERY + ' after:' + after), ids = [], page = '';
-  do {
-    var d = await get('messages?maxResults=500&q=' + q + (page ? '&pageToken=' + page : ''));
-    (d.messages || []).forEach(function (m) { if (!known.has(m.id)) ids.push(m.id); });
-    page = d.nextPageToken;
-  } while (page && ids.length < 3000); // shortcut: caps one sync at 3000 new emails; later syncs pick up the rest
-  var out = [], samples = [], i = 0, done = 0, failed = null;
+  var jobs = [];
+  for (var kind of ['alert', 'order']) {
+    var q = encodeURIComponent((kind === 'alert' ? GMAIL.QUERY : GMAIL.ORDER_QUERY) + ' after:' + after), page = '', n = 0;
+    do {
+      var d = await get('messages?maxResults=500&q=' + q + (page ? '&pageToken=' + page : ''));
+      (d.messages || []).forEach(function (m) { if (!known.has(m.id)) { jobs.push({ id: m.id, kind: kind }); n++; } });
+      page = d.nextPageToken;
+    } while (page && n < 2000); // shortcut: caps one sync at 2000 new mails of each kind; later syncs pick up the rest
+  }
+  var out = [], samples = [], i = 0, done = 0, failed = null, orderIds = {};
   var dec = function (s) { return new DOMParser().parseFromString(s || '', 'text/html').documentElement.textContent; };
+  var sample = function (p, from, text) {
+    if (samples.length < 50 && (!p || p.merchant === 'Unknown' || samples.length < 15))
+      samples.push((p ? 'OK ' + p.bank + ' ' + p.amount + ' ' + p.merchant : 'SKIPPED') + ' | ' + String(from || '').replace(/^.*</, '').replace(/>.*$/, '') + ' | ' + text.slice(0, 300));
+  };
   var worker = async function () {
-    while (i < ids.length && !failed) {
-      var id = ids[i++];
+    while (i < jobs.length && !failed) {
+      var job = jobs[i++];
       try {
-        var m = await get('messages/' + id + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject');
-        var h = {}; ((m.payload && m.payload.headers) || []).forEach(function (x) { h[x.name.toLowerCase()] = x.value; });
-        // shortcut: reads only the ~200-char snippet; enough for bank alerts, fetch full body if a bank's format gets missed
-        var text = (h.subject || '') + '. ' + dec(m.snippet), p = parseAlert(text, h.from);
-        if (p) { p.id = id; p.date = Number(m.internalDate); out.push(p); }
-        if (samples.length < 40 && (!p || p.merchant === 'Unknown' || samples.length < 15)) samples.push((p ? 'OK ' + p.bank + ' ' + p.amount + ' ' + p.merchant : 'SKIPPED') + ' | ' + String(h.from || '').replace(/^.*</, '').replace(/>.*$/, '') + ' | ' + text);
+        if (job.kind === 'alert') {
+          var m = await get('messages/' + job.id + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject');
+          var h = {}; ((m.payload && m.payload.headers) || []).forEach(function (x) { h[x.name.toLowerCase()] = x.value; });
+          // shortcut: bank alerts are read from the ~200-char snippet only; fetch the full body if a bank's format gets missed
+          var text = (h.subject || '') + '. ' + dec(m.snippet), p = parseAlert(text, h.from);
+          if (p) { p.id = job.id; p.date = Number(m.internalDate); out.push(p); }
+          sample(p, h.from, text);
+        } else {
+          var mo = await get('messages/' + job.id + '?format=full');
+          var ho = {}; ((mo.payload && mo.payload.headers) || []).forEach(function (x) { ho[x.name.toLowerCase()] = x.value; });
+          var o = parseOrder(ho.subject, bodyText(mo.payload), ho.from);
+          var ok = o && !(o.orderId && orderIds[o.merchant + o.orderId]); // "placed" and "delivered" mails of one order count once
+          if (ok) {
+            if (o.orderId) orderIds[o.merchant + o.orderId] = 1;
+            out.push({ id: job.id, date: Number(mo.internalDate), amount: o.amount, merchant: o.merchant, bank: 'Online', last4: 'orders', orderId: o.orderId });
+          }
+          sample(ok ? { bank: 'Order', amount: o.amount, merchant: o.merchant } : null, ho.from, (ho.subject || '') + ' . ' + dec(mo.snippet));
+        }
       } catch (e) { if (e.code === 'auth') failed = e; }
-      onProgress(++done, ids.length);
+      onProgress(++done, jobs.length);
     }
   };
   await Promise.all([0, 1, 2, 3, 4, 5, 6, 7].map(worker));
   if (failed) throw failed;
-  return { txns: out, checked: ids.length, samples: samples };
+  return { txns: out, checked: jobs.length, samples: samples };
 }
 
-if (typeof module !== 'undefined') module.exports = { parseAlert: parseAlert, merchantKey: merchantKey, detectSubs: detectSubs, categoryOf: categoryOf };
+if (typeof module !== 'undefined') module.exports = { parseAlert: parseAlert, parseOrder: parseOrder, merchantKey: merchantKey, detectSubs: detectSubs, categoryOf: categoryOf };

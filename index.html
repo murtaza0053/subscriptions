@@ -164,7 +164,7 @@ button.pr:last-child{border:0}button.pr:focus-visible{outline:3px solid var(--mi
 <main class="wrap">
   <p class="status" id="cStatus" style="margin-top:12px"></p>
   <div class="list" id="cards"></div>
-  <p class="foot">Cards and bank accounts are found from your bank's card and UPI alert emails. Only the amount, the last 4 digits, the bank and the shop are kept, on this phone. Gmail is opened read-only.</p>
+  <p class="foot">Cards and bank accounts are found from your bank's card and UPI alert emails; app orders (Myntra, Amazon, Swiggy, Zomato…) from their order emails, counted once even when the bank also emailed. Only the amount, the last 4 digits, the bank and the shop are kept, on this phone. Gmail is opened read-only.</p>
   <div class="tools"><button class="sec2" id="copyBtn" style="background:var(--card)">Copy email samples for Claude</button></div>
 </main>
 </div>
@@ -297,14 +297,21 @@ subs=load(KEY,[]);
 const save=()=>{if(store(KEY,subs))setStatus(`${subs.length} saved on this iPhone`)};
 setStatus(subs.length?`${subs.length} saved on this iPhone`:'');
 const ckey=t=>t.bank+' '+t.last4;
-const cname=k=>cards[k]?.name||k.replace(/ (\S+)$/,' ••$1');
+const cname=k=>cards[k]?.name||(k==='Online orders'?'Website / app orders':k.replace(/ (\S+)$/,' ••$1'));
 const ym=d=>{const x=new Date(d);return x.getFullYear()*12+x.getMonth()},nowM=ym(Date.now());
-const visTx=()=>txns.filter(t=>!cards[ckey(t)]?.hidden);
+const visTx=()=>txns.filter(t=>!t.dup&&!cards[ckey(t)]?.hidden);
+// an app order paid by card/UPI also arrives as a bank alert: count it once, and give the bank spend the app's name
+// (card alerts often say "BUNDL TECHNOLOGIES" or "PAYU*MYNTRA"). shortcut: matches on amount ±₹1 within 3 days only.
+function markDups(){const bank=txns.filter(t=>t.last4!=='orders'),used=new Set();
+  for(const o of txns)if(o.last4==='orders'){o.dup=false;
+    const b=bank.find(b=>!used.has(b.id)&&Math.abs(b.amount-o.amount)<=1&&Math.abs(b.date-o.date)<=3*864e5);
+    if(b){used.add(b.id);o.dup=true;b.merchant=o.merchant}}}
 const cst=t=>{$('#cStatus').textContent=t};
 if(gm.pv!==PARSER_V){if(txns.length){txns=[];delete gm.lastSync;store(TK,txns)}gm.pv=PARSER_V;store(GK,gm)}
+markDups();
 
 function renderCards(){
-  const by={};for(const t of visTx()){const k=ckey(t),c=by[k]??={k,n:0,mo:0,prev:0,last:0},m=ym(t.date);c.n++;if(m===nowM)c.mo+=t.amount;if(m===nowM-1)c.prev+=t.amount;c.last=Math.max(c.last,t.date)}
+  const by={};for(const t of visTx().filter(t=>t.last4!=='orders')){const k=ckey(t),c=by[k]??={k,n:0,mo:0,prev:0,last:0},m=ym(t.date);c.n++;if(m===nowM)c.mo+=t.amount;if(m===nowM-1)c.prev+=t.amount;c.last=Math.max(c.last,t.date)}
   const list=Object.values(by).sort((a,b)=>b.mo-a.mo||b.last-a.last);
   $('#cMo').textContent=money(list.reduce((s,c)=>s+c.mo,0));$('#cMoL').textContent=`spent this month across ${list.length} card${list.length===1?'':'s'}`;
   $('#cards').innerHTML=list.length?list.map(c=>`<button class="row" data-card="${esc(c.k)}"><span class="ic" style="--c:${color(c.k)}">${esc(c.k[0])}</span><span><div class="t">${esc(cname(c.k))}</div><div class="s">${c.n} spends · last ${esc(fmtD(new Date(c.last)))}</div></span><span class="r"><b>${esc(money(c.mo))}</b><span class="pill off">last month ${esc(money(c.prev))}</span></span></button>`).join('')
@@ -383,7 +390,7 @@ async function sync(token,fresh){
     const r=await gmailSync(token,`${from.getFullYear()}/${from.getMonth()+1}/${from.getDate()}`,new Set(txns.map(t=>t.id)),(d,n)=>cst(`Reading email ${d} of ${n}…`));
     const dk=t=>[t.last4,t.amount,merchantKey(t.merchant),new Date(t.date).toDateString()].join('|'),seen=new Set(txns.map(dk));
     const add=r.txns.filter(t=>!seen.has(dk(t))&&seen.add(dk(t))); // the same spend often arrives in two emails
-    txns=txns.concat(add);gm.lastSync=Date.now();store(TK,txns);store(GK,gm);try{localStorage.setItem('subs-debug',r.samples.join('\n'))}catch{}
+    txns=txns.concat(add);markDups();gm.lastSync=Date.now();store(TK,txns);store(GK,gm);try{localStorage.setItem('subs-debug',r.samples.join('\n'))}catch{}
     const n=autoAdd();syncing=false;render();
     cst(`Found ${add.length} new card spends in ${r.checked} emails${n?` · added ${n} subscription${n>1?'s':''}`:''}`)}
   catch(e){syncing=false;if(e.code==='auth'&&!fresh)return gmailLogin();cst('Sync stopped: '+e.message)}
