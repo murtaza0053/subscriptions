@@ -7,8 +7,15 @@ const T=[
 ['Transaction alert on your Axis Bank credit card. Card no. XX5555 Amount INR 199 Merchant Name YOUTUBE GOOGLE Axis Bank Credit Card','alerts@axisbank.com','Axis 5555 199 YOUTUBE GOOGLE'],
 ['Rs.2,000.00 spent on your SBI Credit Card ending 4321 at FLIPKART on 16/12/26.','onlinesbicard@sbicard.com','SBI 4321 2000 FLIPKART'],
 ['INR 299.00 spent on Kotak Credit Card x7777 on 16-Dec-2026 at JIOHOTSTAR. Avl limit','creditcardalerts@kotak.com','Kotak 7777 299 JIOHOTSTAR'],
+['We wish to inform you that, Rs.50.00 was spent on your SBI Credit Card ending 7711 at AMAZON PAY on 12/12/26.','onlinesbicard@sbicard.com','SBI 7711 50 AMAZON PAY'],
+['Transaction of INR 344.00 on your IndusInd Bank Credit Card ending 4607 at District Dining Cybs is Approved.','transactionalert@indusind.com','IndusInd 4607 344 District Dining Cybs'],
 ['Payment of Rs 5,000 has been received on your HDFC Bank Credit Card ending 1234','alerts@hdfcbank.net','null'],
 ['Your HDFC Bank Credit Card statement for Dec 2026','alerts@hdfcbank.net','null'],
 ];
 let bad=0;for(const [t,f,exp] of T){const p=parseAlert(t,f),got=p?[p.bank,p.last4,p.amount,p.merchant].join(' '):'null';if(got!==exp){bad++;console.log('FAIL',exp,'| got',got)}}
+// subscription detection: monthly same-amount repeats yes, big one-off repeats no
+const {detectSubs}=require('./gmail.js'),now=Date.UTC(2026,11,17),D=n=>now-n*864e5;
+const tx=[[2,499,'NETFLIX'],[33,499,'NETFLIX'],[63,499,'NETFLIX'],[10,95000,'GAURAV JEWELLERS'],[40,95000,'GAURAV JEWELLERS'],[5,640,'SWIGGY'],[90,1200,'SWIGGY'],[20,1499,'AMAZON PRIME'],[385,1499,'AMAZON PRIME']].map(([d,a,m],i)=>({id:'t'+i,date:D(d),amount:a,merchant:m,bank:'HDFC',last4:'1234'}));
+const got=detectSubs(tx,now).map(x=>x.last.merchant+':'+x.cycle).sort().join(',');
+if(got!=='AMAZON PRIME:yearly,NETFLIX:monthly'){bad++;console.log('FAIL detectSubs got',got)}
 console.log(bad?bad+' failed':'all '+T.length+' pass');process.exit(bad?1:0);

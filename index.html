@@ -115,10 +115,6 @@ header.sm{padding-bottom:18px}header.sm .big{padding-top:6px}
 .chips button{flex:none;min-height:36px;border-radius:20px;background:var(--card);font-weight:600;font-size:14px;border:1.5px solid var(--ln)}
 .chips button[aria-pressed=true]{background:var(--em);color:#fff;border-color:var(--em)}
 .mh{display:flex;justify-content:space-between;font-size:14px;font-weight:700;color:var(--mut);padding:18px 4px 6px}
-.sugg{background:var(--card);border-radius:18px;padding:12px 14px;margin-bottom:14px;border:1.5px dashed var(--mint)}
-.sugg h2{font-size:15px;padding:0 0 8px}
-.sugg button{display:flex;width:100%;justify-content:space-between;gap:10px;min-height:44px;padding:0;font-weight:600;text-align:left}
-.sugg button span:last-child{color:var(--em);white-space:nowrap}
 .bars{display:flex;gap:6px;align-items:end;height:90px;margin:0 18px 14px}
 .bars div{flex:1;display:grid;gap:4px;justify-items:center;font-size:11px;color:var(--mut);height:100%;align-content:end}
 .bars i{display:block;width:100%;border-radius:6px 6px 2px 2px;background:var(--mint);min-height:2px}
@@ -143,7 +139,6 @@ header.sm{padding-bottom:18px}header.sm .big{padding-top:6px}
     <input id="q" type="search" placeholder="Search" aria-label="Search subscriptions">
   </div>
   <p class="status" id="status">Loading…</p>
-  <div id="sugg"></div>
   <div class="list" id="list"></div>
   <section class="sec"><h2>Per month, by payment method</h2><div class="pm" id="pm"></div></section>
   <p class="foot">Yearly and quarterly plans are spread monthly. USD plans are listed but left out of the ₹ totals. Your list is saved only on this phone. Take a backup now and then.</p>
@@ -162,6 +157,7 @@ header.sm{padding-bottom:18px}header.sm .big{padding-top:6px}
   <p class="status" id="cStatus" style="margin-top:12px"></p>
   <div class="list" id="cards"></div>
   <p class="foot">Cards are found from your bank's credit-card alert emails. Only the amount, the last 4 digits, the bank and the shop are kept, on this phone. Gmail is opened read-only.</p>
+  <div class="tools"><button class="sec2" id="copyBtn" style="background:var(--card)">Copy email samples for Claude</button></div>
 </main>
 </div>
 
@@ -243,7 +239,7 @@ function render(){
   const by={};live.forEach(s=>{const v=perMonth(s);if(v){const k=s.payment||'Not set';by[k]=(by[k]||0)+v}});
   const pm=Object.entries(by).sort((a,b)=>b[1]-a[1]),mx=pm[0]?.[1]||1;
   $('#pm').innerHTML=pm.map(([k,v])=>`<div class="pr"><span>${esc(k)}</span><b>${esc(money(v))}</b><div class="tr"><i style="width:${(v/mx*100).toFixed(1)}%"></i></div></div>`).join('')||'<div class="none">Nothing renewing.</div>';
-  renderCards();renderHist();renderSugg();
+  renderCards();renderHist();
 }
 function row(s){const d=nextOf(s),n=days(d),ended=s.status==='ended';
   const pill=ended?['off','Ended']:s.status==='issue'?['hot','Payment issue']:n==null?['off','No date']:n<0?['hot',-n+'d ago']:[n<=7||ends(s)?'hot':'',(ends(s)?'ends ':'')+(n===0?'today':'in '+n+'d')];
@@ -279,7 +275,7 @@ frm.onsubmit=e=>{e.preventDefault();const o={...(editing||{})};delete o.id;
   if(o.status==='ended')delete o.alert;o.updatedAt=new Date().toISOString();
   const id=editing?.id||slug(o.name);
   subs=subs.filter(x=>x.id!==id).concat({id,...o});save();render();show({id,...o})};
-$('#delBtn').onclick=()=>{if(!confirm('Delete '+editing.name+'?'))return;subs=subs.filter(x=>x.id!==editing.id);save();render();dlg.close()};
+$('#delBtn').onclick=()=>{if(!confirm('Delete '+editing.name+'?'))return;if(editing.auto){gm.no=[...(gm.no||[]),editing.auto];store(GK,gm)}subs=subs.filter(x=>x.id!==editing.id);save();render();dlg.close()};
 
 const KEY='subs-v1',TK='subs-txns-v1',CK='subs-cards-v1',GK='subs-gmail-v1';
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
@@ -293,6 +289,7 @@ const cname=k=>cards[k]?.name||k.replace(/ (\S+)$/,' ••$1');
 const ym=d=>{const x=new Date(d);return x.getFullYear()*12+x.getMonth()},nowM=ym(Date.now());
 const visTx=()=>txns.filter(t=>!cards[ckey(t)]?.hidden);
 const cst=t=>{$('#cStatus').textContent=t};
+if(gm.pv!==PARSER_V){if(txns.length){txns=[];delete gm.lastSync;store(TK,txns)}gm.pv=PARSER_V;store(GK,gm)}
 
 function renderCards(){
   const by={};for(const t of visTx()){const k=ckey(t),c=by[k]??={k,n:0,mo:0,prev:0,last:0},m=ym(t.date);c.n++;if(m===nowM)c.mo+=t.amount;if(m===nowM-1)c.prev+=t.amount;c.last=Math.max(c.last,t.date)}
@@ -317,15 +314,13 @@ function renderHist(){
   if(rows.length>hLimit)html+=`<button class="more" id="moreBtn">Show more (${rows.length-hLimit} left)</button>`;
   $('#hist').innerHTML=html||'<div class="empty">No card spends yet. Sync Gmail from the Cards tab.</div>';
 }
-// same shop, similar amount (±15%) in 2+ different months of the last 5 → probably a subscription
-function renderSugg(){
-  const g={};for(const t of visTx())if(Date.now()-t.date<150*864e5)(g[merchantKey(t.merchant)]??=[]).push(t);
-  const have=subs.map(s=>merchantKey(s.name).slice(0,5)),no=gm.no||[];
-  const list=Object.entries(g).map(([k,ts])=>{ts.sort((a,b)=>b.date-a.date);const l=ts[0];
-    const months=new Set(ts.filter(t=>Math.abs(t.amount-l.amount)<=l.amount*.15).map(t=>ym(t.date)));
-    return months.size>=2&&k!=='UNKNOWN'&&!no.includes(k)&&!have.some(h=>h&&k.startsWith(h))?l:null}).filter(Boolean);
-  $('#sugg').innerHTML=list.length?`<div class="sugg"><h2>Looks like a subscription · from your cards</h2>${list.map(t=>`<div style="display:flex;gap:6px"><button data-sug="${esc(t.id)}"><span>${esc(t.merchant)} · ${esc(money(t.amount))} · ${esc(cname(ckey(t)))}</span><span>Add</span></button><button data-nosug="${esc(merchantKey(t.merchant))}" aria-label="Not a subscription" style="width:44px;padding:0;flex:none">✕</button></div>`).join('')}</div>`:'';
-}
+const title=x=>x.toLowerCase().replace(/\b\w/g,c=>c.toUpperCase());
+// puts repeating card spends straight into the list; ones you delete are remembered in gm.no and never come back
+function autoAdd(){const have=subs.map(x=>merchantKey(x.name).slice(0,5)),no=gm.no||[];let n=0;
+  for(const d of detectSubs(visTx(),Date.now())){if(no.includes(d.key)||have.some(h=>h&&d.key.startsWith(h)))continue;
+    const l=d.last,dt=new Date(l.date),m=d.cycle==='monthly'?1:12;
+    subs.push({id:'auto-'+d.key,name:title(l.merchant),amount:l.amount,currency:'INR',cycle:d.cycle,status:'active',nextDate:iso(new Date(dt.getFullYear(),dt.getMonth()+m,dt.getDate())),payment:cname(ckey(l)),notes:'Found from your card spends',auto:d.key});n++}
+  if(n)save();return n}
 function showCard(k){const ts=txns.filter(t=>ckey(t)===k);
   const m6=[0,1,2,3,4,5].map(i=>nowM-5+i).map(m=>[m,ts.filter(t=>ym(t.date)===m).reduce((s,t)=>s+t.amount,0)]),mx=Math.max(1,...m6.map(x=>x[1]));
   editing=null;frm.hidden=true;sheet.hidden=false;
@@ -345,9 +340,7 @@ document.addEventListener('click',e=>{const t=e.target,a=n=>t.closest('['+n+']')
   else if(x=a('data-hc')){hCard=x.dataset.hc;hLimit=200;renderHist()}
   else if(x=a('data-hist')){dlg.close();hCard=x.dataset.hist;go('hist');renderHist()}
   else if(x=a('data-hide')){const k=x.dataset.hide;if(confirm('Remove '+cname(k)+' and hide its spends?')){cards[k]={...cards[k],hidden:true};store(CK,cards);dlg.close();render()}}
-  else if(x=a('data-nosug')){gm.no=[...(gm.no||[]),x.dataset.nosug];store(GK,gm);renderSugg()}
-  else if(x=a('data-sug')){const tx=txns.find(y=>y.id===x.dataset.sug),d=new Date(tx.date),f=frm.elements;edit(null);
-    f.namedItem('name').value=tx.merchant;f.namedItem('amount').value=tx.amount;f.namedItem('payment').value=cname(ckey(tx));f.namedItem('nextDate').value=iso(new Date(d.getFullYear(),d.getMonth()+1,d.getDate()))}
+  else if(t.id==='copyBtn'){navigator.clipboard.writeText(localStorage.getItem('subs-debug')||'No samples yet. Sync first.').then(()=>cst('Copied. Paste it in the chat with Claude.'),()=>cst('Could not copy.'))}
   else if(t.id==='moreBtn'){hLimit+=200;renderHist()}});
 $('#hq').oninput=()=>{hLimit=200;renderHist()};
 
@@ -357,8 +350,11 @@ async function sync(token,fresh){
   syncing=true;const b=$('#syncBtn');b.disabled=true;b.textContent='Syncing…';
   try{const from=new Date(gm.lastSync?gm.lastSync-3*864e5:Date.now()-365*864e5);
     const r=await gmailSync(token,`${from.getFullYear()}/${from.getMonth()+1}/${from.getDate()}`,new Set(txns.map(t=>t.id)),(d,n)=>cst(`Reading email ${d} of ${n}…`));
-    txns=txns.concat(r.txns);gm.lastSync=Date.now();store(TK,txns);store(GK,gm);syncing=false;render();
-    cst(`Found ${r.txns.length} new card spends in ${r.checked} emails`)}
+    const dk=t=>[t.last4,t.amount,merchantKey(t.merchant),new Date(t.date).toDateString()].join('|'),seen=new Set(txns.map(dk));
+    const add=r.txns.filter(t=>!seen.has(dk(t))&&seen.add(dk(t))); // the same spend often arrives in two emails
+    txns=txns.concat(add);gm.lastSync=Date.now();store(TK,txns);store(GK,gm);try{localStorage.setItem('subs-debug',r.samples.join('\n'))}catch{}
+    const n=autoAdd();syncing=false;render();
+    cst(`Found ${add.length} new card spends in ${r.checked} emails${n?` · added ${n} subscription${n>1?'s':''}`:''}`)}
   catch(e){syncing=false;if(e.code==='auth'&&!fresh)return gmailLogin();cst('Sync stopped: '+e.message)}
   finally{syncing=false;b.disabled=false;b.textContent='↻ Sync Gmail'}}
 $('#syncBtn').onclick=()=>sync();
@@ -371,7 +367,7 @@ $('#impF').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)
     subs=d.subs;save();if(Array.isArray(d.txns)){txns=d.txns;store(TK,txns)}if(d.cards&&typeof d.cards==='object'){cards=d.cards;store(CK,cards)}render()}
   catch{setStatus('That file is not a subscriptions backup.')}};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-render();
+autoAdd();render();
 const tk=gmailToken();if(tk.fresh){go('cards');sync(tk.token,true)}else if(tk.error){go('cards');cst('Gmail sign-in did not finish ('+tk.error+'). Try again.')}
 }
 </script>

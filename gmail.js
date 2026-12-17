@@ -24,11 +24,34 @@ function parseAlert(text, from) {
   var c = t.match(/(?:ending(?: in| with)?|card no\.?|card\s*[x*•]+|[x*•]{2,})\s*[x*•]*\s*(\d{4})\b/i);
   var src = String(from || '') + ' ' + t, bank = 'Card';
   for (var i = 0; i < BANKS.length; i++) if (BANKS[i][1].test(src)) { bank = BANKS[i][0]; break; }
-  var m = t.match(/\binfo:?\s*([^.]{2,40}?)(?:\.|$)/i) ||
-    t.match(/merchant name:?\s*(.{2,40}?)(?:\s+(?:axis|on|date|transaction|available)\b|\.|$)/i) ||
-    t.match(/\b(?:at|towards)\s+(?!\d{1,2}:\d{2})([A-Za-z0-9][\w .&'*@\/-]{1,40}?)(?=\s+on\b|\s+dated\b|\s+at\s+\d|\.\s|\.$|,|$)/);
-  var merchant = m ? m[1].replace(/\s+/g, ' ').trim() : 'Unknown';
+  // "Info:" needs its colon, else "inform you that" matched; a shop name stops at the next verb/date word.
+  var stop = '(?=\\s+(?:on|is|was|has|have|for|dated|via|using|ref|txn|with|from|avl|available)\\b|\\s+at\\s+\\d|\\.\\s|\\.$|,|;|$)';
+  var m = t.match(/\binfo\s*[:\-]\s*([^.]{2,40}?)(?:\.|$)/i) ||
+    t.match(/merchant(?: name)?\s*:?\s*(.{2,40}?)(?:\s+(?:axis|on|date|transaction|available|amount)\b|\.|$)/i) ||
+    t.match(new RegExp('\\b(?:at|towards)\\s+(?!\\d{1,2}:\\d{2})(?!(?:your|you|the|rs|inr)\\b)([A-Za-z0-9][\\w .&\'*@\\/-]{1,40}?)' + stop));
+  var merchant = m ? m[1].replace(/\s+/g, ' ').replace(/\s+(?:is|was|has been)\s+(?:approved|successful|declined).*$/i, '').trim() : 'Unknown';
+  if (/^(?:rs|inr|₹)/i.test(merchant)) merchant = 'Unknown';
   return { amount: amount, last4: c ? c[1] : '????', bank: bank, merchant: merchant };
+}
+// Bump when parseAlert changes: the app then clears old spends and re-reads 12 months with the new rules.
+var PARSER_V = 2;
+
+// Spends that repeat like a subscription: same shop, same amount (±10%), monthly or yearly.
+function detectSubs(txns, now) {
+  var DAY = 864e5, g = {};
+  txns.forEach(function (t) { if (now - t.date < 400 * DAY && t.merchant !== 'Unknown') (g[merchantKey(t.merchant)] = g[merchantKey(t.merchant)] || []).push(t); });
+  var out = [];
+  Object.keys(g).forEach(function (k) {
+    var ts = g[k].sort(function (a, b) { return b.date - a.date; }), last = ts[0];
+    if (last.amount > 15000) return; // big one-off buys (jewellery, electronics) are never subscriptions
+    var same = ts.filter(function (t) { return Math.abs(t.amount - last.amount) <= last.amount * 0.1; });
+    var months = {}; same.forEach(function (t) { var d = new Date(t.date); months[d.getFullYear() * 12 + d.getMonth()] = 1; });
+    var ms = Object.keys(months).map(Number).sort(function (a, b) { return b - a; });
+    var monthly = now - last.date < 45 * DAY && ms.length >= 2 && ms[0] - ms[1] === 1 && (ms.length >= 3 || last.amount <= 2000);
+    var yearly = !monthly && same.some(function (t) { var gap = (last.date - t.date) / DAY; return gap > 350 && gap < 380; });
+    if (monthly || yearly) out.push({ key: k, last: last, cycle: monthly ? 'monthly' : 'yearly' });
+  });
+  return out;
 }
 
 // Groups the same shop across small spelling changes ("NETFLIX.COM", "Netflix Ent").
@@ -70,7 +93,7 @@ async function gmailSync(token, after, known, onProgress) {
     (d.messages || []).forEach(function (m) { if (!known.has(m.id)) ids.push(m.id); });
     page = d.nextPageToken;
   } while (page && ids.length < 3000); // shortcut: caps one sync at 3000 new emails; later syncs pick up the rest
-  var out = [], i = 0, done = 0, failed = null;
+  var out = [], samples = [], i = 0, done = 0, failed = null;
   var dec = function (s) { return new DOMParser().parseFromString(s || '', 'text/html').documentElement.textContent; };
   var worker = async function () {
     while (i < ids.length && !failed) {
@@ -79,15 +102,16 @@ async function gmailSync(token, after, known, onProgress) {
         var m = await get('messages/' + id + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject');
         var h = {}; ((m.payload && m.payload.headers) || []).forEach(function (x) { h[x.name.toLowerCase()] = x.value; });
         // shortcut: reads only the ~200-char snippet; enough for bank alerts, fetch full body if a bank's format gets missed
-        var p = parseAlert((h.subject || '') + '. ' + dec(m.snippet), h.from);
+        var text = (h.subject || '') + '. ' + dec(m.snippet), p = parseAlert(text, h.from);
         if (p) { p.id = id; p.date = Number(m.internalDate); out.push(p); }
+        if (samples.length < 40 && (!p || p.merchant === 'Unknown' || samples.length < 15)) samples.push((p ? 'OK ' + p.bank + ' ' + p.amount + ' ' + p.merchant : 'SKIPPED') + ' | ' + String(h.from || '').replace(/^.*</, '').replace(/>.*$/, '') + ' | ' + text);
       } catch (e) { if (e.code === 'auth') failed = e; }
       onProgress(++done, ids.length);
     }
   };
   await Promise.all([0, 1, 2, 3, 4, 5, 6, 7].map(worker));
   if (failed) throw failed;
-  return { txns: out, checked: ids.length };
+  return { txns: out, checked: ids.length, samples: samples };
 }
 
-if (typeof module !== 'undefined') module.exports = { parseAlert: parseAlert, merchantKey: merchantKey };
+if (typeof module !== 'undefined') module.exports = { parseAlert: parseAlert, merchantKey: merchantKey, detectSubs: detectSubs };
