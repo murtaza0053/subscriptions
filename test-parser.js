@@ -18,7 +18,7 @@ const T=[
 ];
 let bad=0;for(const [t,f,exp] of T){const p=parseAlert(t,f),got=p?[p.bank,p.last4,p.amount,p.merchant].join(' '):'null';if(got!==exp){bad++;console.log('FAIL',exp,'| got',got)}}
 const {categoryOf}=require('./gmail.js');
-for(const [m,c] of [['SWIGGY','Food'],['Swiggy Instamart','Groceries'],['MYNTRA','Clothes'],['FLIPKART','Shopping'],['AMAZON PRIME','Entertainment'],['Amazon Pay','Shopping'],['GAURAV JEWELLERS','Jewellery'],['RANDOM SHOP','Other']])if(categoryOf(m)!==c){bad++;console.log('FAIL category',m,categoryOf(m))}
+for(const [m,c] of [['SWIGGY','Food'],['Swiggy Instamart','Groceries'],['MYNTRA','Clothes'],['FLIPKART','Shopping'],['AMAZON PRIME','Entertainment'],['Amazon Pay','Shopping'],['GAURAV JEWELLERS','Jewellery'],['BUNDL TECHNOLOGIES','Food'],['PAYU*MYNTRA','Clothes'],['RANDOM SHOP','Other']])if(categoryOf(m)!==c){bad++;console.log('FAIL category',m,categoryOf(m))}
 const {parseOrder}=require('./gmail.js');
 for(const [sub,body,from,exp] of [
  ['Your Swiggy order was delivered','Order No: 178234567890 ... Item Total ₹310 Delivery fee ₹35 Grand Total ₹ 345.00','noreply@swiggy.in','Swiggy 345 178234567890'],
@@ -28,6 +28,8 @@ for(const [sub,body,from,exp] of [
  ['Flat 70% off, deals from ₹199!','Shop now, prices from ₹199','offers@myntra.com','null'],
  ['Refund processed for your order','Refund of ₹499 Total ₹499','noreply@swiggy.in','null'],
 ]){const o=parseOrder(sub,body,from),got=o?[o.merchant,o.amount,o.orderId].join(' '):'null';if(got!==exp){bad++;console.log('FAIL order',exp,'| got',got)}}
+const {appOf}=require('./gmail.js');
+for(const [m,a] of [['PAYU*MYNTRA','Myntra'],['BUNDL TECHNOLOGIES','Swiggy'],['Swiggy Instamart','Swiggy Instamart'],['AMAZON PAY INDIA','Amazon'],['Ajio','Ajio'],['GAURAV JEWELLERS',null]])if(appOf(m)!==a){bad++;console.log('FAIL appOf',m,appOf(m))}
 // subscription detection: monthly same-amount repeats yes, big one-off repeats no
 const {detectSubs}=require('./gmail.js'),now=Date.UTC(2026,11,17),D=n=>now-n*864e5;
 const tx=[[2,499,'NETFLIX'],[33,499,'NETFLIX'],[63,499,'NETFLIX'],[10,95000,'GAURAV JEWELLERS'],[40,95000,'GAURAV JEWELLERS'],[5,640,'SWIGGY'],[90,1200,'SWIGGY'],[20,1499,'AMAZON PRIME'],[385,1499,'AMAZON PRIME']].map(([d,a,m],i)=>({id:'t'+i,date:D(d),amount:a,merchant:m,bank:'HDFC',last4:'1234'}));

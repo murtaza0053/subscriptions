@@ -61,6 +61,15 @@ GMAIL.ORDER_QUERY = '{' + SITES.map(function (x) { return 'from:' + x[1]; }).joi
 
 // One order / receipt email → {amount,merchant,orderId} or null. Needs a "total"-type label next to the amount,
 // so promo mails ("deals from ₹199") from the same senders never count.
+// Which app a spend belongs to, from an order mail's name or a card/UPI merchant ("PAYU*MYNTRA", "BUNDL TECHNOLOGIES").
+var APP_ALIASES = [['Swiggy Instamart', /instamart/i], ['Swiggy', /swiggy|bundl/i], ['Zomato', /zomato/i], ['Amazon', /amazon|amzn/i], ['Flipkart', /flipkart/i], ['Myntra', /myntra/i],
+  ['Apple', /apple\.com|itunes|^apple$/i], ['Google Play', /google ?play/i], ['Uber', /\buber\b/i], ['Ola', /\bola\b|olacabs|ani technologies/i], ['Blinkit', /blinkit|grofers/i], ['Zepto', /zepto|kiranakart/i]];
+function appOf(m) {
+  for (var i = 0; i < APP_ALIASES.length; i++) if (APP_ALIASES[i][1].test(m)) return APP_ALIASES[i][0];
+  for (var j = 0; j < SITES.length; j++) if (merchantKey(m).indexOf(merchantKey(SITES[j][0])) >= 0) return SITES[j][0];
+  return null;
+}
+
 function parseOrder(subject, body, from) {
   var site = null, f = String(from || '').toLowerCase();
   for (var i = 0; i < SITES.length; i++) if (f.indexOf(SITES[i][1]) >= 0) { site = SITES[i][0]; break; }
@@ -90,7 +99,7 @@ var CATS = [
   ['Bills & recharge', /airtel|\bjio\b|vodafone|\bvi\b|bsnl|electric|bescom|mseb|msedcl|tata power|adani|torrent power|\bgas\b|broadband|fibernet|recharge|\bbill/i],
   ['Health', /pharm|apollo|medplus|1mg|netmeds|hospital|clinic|diagnostic|\blab|health|medical|chemist|cult\.?fit|gym/i],
   ['Jewellery', /jewel|tanishq|kalyan|malabar|caratlane|bluestone|senco/i]];
-function categoryOf(m) { for (var i = 0; i < CATS.length; i++) if (CATS[i][1].test(m)) return CATS[i][0]; return 'Other'; }
+function categoryOf(m) { var s = (appOf(m) || "") + " " + m; for (var i = 0; i < CATS.length; i++) if (CATS[i][1].test(s)) return CATS[i][0]; return "Other"; }
 
 // Spends that repeat like a subscription: same shop, same amount (±10%), monthly or yearly.
 function detectSubs(txns, now) {
@@ -208,4 +217,4 @@ async function gmailSync(token, after, known, onProgress) {
   return { txns: out, checked: jobs.length, samples: samples };
 }
 
-if (typeof module !== 'undefined') module.exports = { parseAlert: parseAlert, parseOrder: parseOrder, merchantKey: merchantKey, detectSubs: detectSubs, categoryOf: categoryOf };
+if (typeof module !== 'undefined') module.exports = { parseAlert: parseAlert, parseOrder: parseOrder, merchantKey: merchantKey, detectSubs: detectSubs, categoryOf: categoryOf, appOf: appOf };

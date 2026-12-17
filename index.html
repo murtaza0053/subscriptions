@@ -178,6 +178,7 @@ button.pr:last-child{border:0}button.pr:focus-visible{outline:3px solid var(--mi
 <main class="wrap">
   <div class="chips" id="hChips"></div>
   <section class="sec"><h2 id="hCatH">By category</h2><div class="pm" id="hCats"></div></section>
+  <section class="sec"><h2 id="hAppH">By app</h2><div class="pm" id="hApps"></div></section>
   <section class="sec"><h2>Top places</h2><div class="pm" id="hTop"></div></section>
   <section class="sec"><h2>Purchase history</h2>
     <div class="tools" style="padding-top:0"><input id="hq" type="search" placeholder="Search shop" aria-label="Search purchases"></div>
@@ -335,11 +336,17 @@ function renderHist(){
   const cl=Object.entries(cs).sort((a,b)=>b[1].a-a[1].a),cmx=cl[0]?.[1].a||1;
   $('#hCats').innerHTML=cl.map(([c,x])=>`<button class="pr ${hCat===c?'on':''}" data-cat="${esc(c)}" aria-pressed="${hCat===c}"><span>${esc(c)} <small>· ${x.n} · ${Math.round(x.a/tot*100)}%</small></span><b>${esc(money(x.a))}</b><div class="tr"><i style="width:${(x.a/cmx*100).toFixed(1)}%"></i></div></button>`).join('')||'<div class="none">No spends here.</div>';
   $('#hCatH').textContent=hCat==='all'?'By category':`By category · showing ${hCat} (tap again for all)`;
+  // every app with spends in this period, with its 12-month total beside it
+  const ap={};base.forEach(t=>{const a=appOf(t.merchant);if(a){const x=ap[a]??={a:0,n:0};x.a+=t.amount;x.n++}});
+  const yr={};byCard.forEach(t=>{const a=appOf(t.merchant);if(a)yr[a]=(yr[a]||0)+t.amount});
+  const al=Object.entries(ap).sort((a,b)=>b[1].a-a[1].a),amx=al[0]?.[1].a||1;
+  $('#hAppH').textContent=`By app · ${money(al.reduce((s,[,x])=>s+x.a,0))}`;
+  $('#hApps').innerHTML=al.map(([a,x])=>`<button class="pr" data-shop="${esc(a)}"><span>${esc(a)} <small>· ${x.n} order${x.n>1?'s':''}${hMonth==='all'?'':' · '+esc(money(yr[a]))+' in 12 months'}</small></span><b>${esc(money(x.a))}</b><div class="tr"><i style="width:${(x.a/amx*100).toFixed(1)}%"></i></div></button>`).join('')||'<div class="none">No app spends in this period. Tap <b>All time</b> above to see all.</div>';
   const inCat=base.filter(t=>hCat==='all'||categoryOf(t.merchant)===hCat),ps={};
   inCat.forEach(t=>{const k=merchantKey(t.merchant),x=ps[k]??={m:t.merchant,a:0,n:0};x.a+=t.amount;x.n++});
   const pl=Object.values(ps).sort((a,b)=>b.a-a.a).slice(0,8),pmx=pl[0]?.a||1;
   $('#hTop').innerHTML=pl.map(x=>`<button class="pr" data-shop="${esc(x.m)}"><span>${esc(x.m)} <small>· ${x.n}×</small></span><b>${esc(money(x.a))}</b><div class="tr"><i style="width:${(x.a/pmx*100).toFixed(1)}%"></i></div></button>`).join('')||'<div class="none">No spends here.</div>';
-  const q=$('#hq').value.trim().toLowerCase(),rows=inCat.filter(t=>!q||t.merchant.toLowerCase().includes(q)).sort((a,b)=>b.date-a.date),rt={};
+  const q=$('#hq').value.trim().toLowerCase(),rows=inCat.filter(t=>!q||t.merchant.toLowerCase().includes(q)||(appOf(t.merchant)||'').toLowerCase()===q).sort((a,b)=>b.date-a.date),rt={};
   rows.forEach(t=>{const m=ym(t.date);rt[m]=(rt[m]||0)+t.amount});
   let html='',cur=null;
   for(const t of rows.slice(0,hLimit)){const m=ym(t.date),d=new Date(t.date);
