@@ -164,21 +164,22 @@ function bodyText(payload) {
 }
 
 // Lists bank alerts and app order mails after a date (YYYY/MM/DD) and parses each. onProgress(done,total).
-async function gmailSync(token, after, known, onProgress) {
+async function gmailSync(token, after, known, onProgress, before) {
   var get = async function (u) {
     var r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/' + u, { headers: { Authorization: 'Bearer ' + token } });
     if (r.status === 401) { localStorage.removeItem('gmail-token'); var e = new Error('Gmail sign-in expired'); e.code = 'auth'; throw e; }
     if (!r.ok) throw new Error('Gmail answered ' + r.status);
     return r.json();
   };
-  var jobs = [];
+  var jobs = [], capped = false;
   for (var kind of ['alert', 'order']) {
-    var q = encodeURIComponent((kind === 'alert' ? GMAIL.QUERY : GMAIL.ORDER_QUERY) + ' after:' + after), page = '', n = 0;
+    var q = encodeURIComponent((kind === 'alert' ? GMAIL.QUERY : GMAIL.ORDER_QUERY) + ' after:' + after + (before ? ' before:' + before : '')), page = '', n = 0;
     do {
       var d = await get('messages?maxResults=500&q=' + q + (page ? '&pageToken=' + page : ''));
       (d.messages || []).forEach(function (m) { if (!known.has(m.id)) { jobs.push({ id: m.id, kind: kind }); n++; } });
       page = d.nextPageToken;
-    } while (page && n < 2000); // shortcut: caps one sync at 2000 new mails of each kind; later syncs pick up the rest
+    } while (page && n < 2000); // caps one run at 2000 new mails of each kind; already-read ids are skipped, so the next run goes further back
+    if (page) capped = true;
   }
   var out = [], samples = [], i = 0, done = 0, failed = null, orderIds = {};
   var dec = function (s) { return new DOMParser().parseFromString(s || '', 'text/html').documentElement.textContent; };
@@ -214,7 +215,7 @@ async function gmailSync(token, after, known, onProgress) {
   };
   await Promise.all([0, 1, 2, 3, 4, 5, 6, 7].map(worker));
   if (failed) throw failed;
-  return { txns: out, checked: jobs.length, samples: samples };
+  return { txns: out, checked: jobs.length, samples: samples, capped: capped };
 }
 
 if (typeof module !== 'undefined') module.exports = { parseAlert: parseAlert, parseOrder: parseOrder, merchantKey: merchantKey, detectSubs: detectSubs, categoryOf: categoryOf, appOf: appOf };

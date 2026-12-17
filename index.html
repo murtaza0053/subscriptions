@@ -165,7 +165,7 @@ button.pr:last-child{border:0}button.pr:focus-visible{outline:3px solid var(--mi
   <p class="status" id="cStatus" style="margin-top:12px"></p>
   <div class="list" id="cards"></div>
   <p class="foot">Cards and bank accounts are found from your bank's card and UPI alert emails; app orders (Myntra, Amazon, Swiggy, Zomato…) from their order emails, counted once even when the bank also emailed. Only the amount, the last 4 digits, the bank and the shop are kept, on this phone. Gmail is opened read-only.</p>
-  <div class="tools"><button class="sec2" id="copyBtn" style="background:var(--card)">Copy email samples for Claude</button></div>
+  <div class="tools"><button class="sec2" id="oldBtn" style="background:var(--card)">Read older emails (all years)</button><button class="sec2" id="copyBtn" style="background:var(--card)">Copy email samples for Claude</button></div>
 </main>
 </div>
 
@@ -318,6 +318,7 @@ function renderCards(){
   $('#cards').innerHTML=list.length?list.map(c=>`<button class="row" data-card="${esc(c.k)}"><span class="ic" style="--c:${color(c.k)}">${esc(c.k[0])}</span><span><div class="t">${esc(cname(c.k))}</div><div class="s">${c.n} spends · last ${esc(fmtD(new Date(c.last)))}</div></span><span class="r"><b>${esc(money(c.mo))}</b><span class="pill off">last month ${esc(money(c.prev))}</span></span></button>`).join('')
     :`<div class="empty">${GMAIL.CLIENT_ID?'Tap <b>Sync Gmail</b> to find your cards from bank alert emails.':'Gmail sign-in is not set up in this app yet.'}</div>`;
   $('#cardList').innerHTML=list.map(c=>`<option value="${esc(cname(c.k))}">`).join('');
+  $('#oldBtn').hidden=!!gm.oldAll||!gm.lastSync;
   if(!syncing)cst(`Gmail synced: ${gm.lastSync?new Date(gm.lastSync).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'never'} · ${txns.length} card spends saved`);
 }
 const mLabel=(m,o)=>new Date(Math.floor(m/12),m%12).toLocaleDateString('en-IN',o);
@@ -389,20 +390,27 @@ document.addEventListener('click',e=>{const t=e.target,a=n=>t.closest('['+n+']')
   else if(t.id==='moreBtn'){hLimit+=200;renderHist()}});
 $('#hq').oninput=()=>{hLimit=200;renderHist()};
 
-async function sync(token,fresh){
+// old=true reads everything before the first 12 months (all years), in runs of up to 2000 mails each
+async function sync(token,fresh,old){
   if(!GMAIL.CLIENT_ID)return cst('Gmail sign-in is not set up in this app yet.');
-  token=token||gmailToken().token;if(!token)return gmailLogin();
-  syncing=true;const b=$('#syncBtn');b.disabled=true;b.textContent='Syncing…';
-  try{const from=new Date(gm.lastSync?gm.lastSync-3*864e5:Date.now()-365*864e5);
-    const r=await gmailSync(token,`${from.getFullYear()}/${from.getMonth()+1}/${from.getDate()}`,new Set(txns.map(t=>t.id)),(d,n)=>cst(`Reading email ${d} of ${n}…`));
+  token=token||gmailToken().token;
+  if(!token){try{localStorage.setItem('gmail-intent',old?'old':'')}catch{}return gmailLogin()}
+  syncing=true;const b=$('#syncBtn'),ob=$('#oldBtn');b.disabled=ob.disabled=true;(old?ob:b).textContent='Syncing…';
+  const fmt=d=>`${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}`;
+  try{const from=old?new Date(2004,0,1):new Date(gm.lastSync?gm.lastSync-3*864e5:Date.now()-365*864e5);
+    const before=old?new Date((gm.oldest||Date.now()-360*864e5)+864e5):null;
+    const r=await gmailSync(token,fmt(from),new Set(txns.map(t=>t.id)),(d,n)=>cst(`Reading email ${d} of ${n}…`),before&&fmt(before));
     const dk=t=>[t.last4,t.amount,merchantKey(t.merchant),new Date(t.date).toDateString()].join('|'),seen=new Set(txns.map(dk));
     const add=r.txns.filter(t=>!seen.has(dk(t))&&seen.add(dk(t))); // the same spend often arrives in two emails
-    txns=txns.concat(add);markDups();gm.lastSync=Date.now();store(TK,txns);store(GK,gm);try{localStorage.setItem('subs-debug',r.samples.join('\n'))}catch{}
+    txns=txns.concat(add);markDups();
+    if(old){if(!r.capped)gm.oldAll=true}else{if(!gm.lastSync)gm.oldest=from.getTime();gm.lastSync=Date.now()}
+    store(TK,txns);store(GK,gm);try{localStorage.setItem('subs-debug',r.samples.join('\n'))}catch{}
     const n=autoAdd();syncing=false;render();
-    cst(`Found ${add.length} new card spends in ${r.checked} emails${n?` · added ${n} subscription${n>1?'s':''}`:''}`)}
-  catch(e){syncing=false;if(e.code==='auth'&&!fresh)return gmailLogin();cst('Sync stopped: '+e.message)}
-  finally{syncing=false;b.disabled=false;b.textContent='↻ Sync Gmail'}}
+    cst(`Found ${add.length} new spends in ${r.checked} emails${n?` · added ${n} subscription${n>1?'s':''}`:''}${r.capped?' · more left, tap again':''}`)}
+  catch(e){syncing=false;if(e.code==='auth'&&!fresh){try{localStorage.setItem('gmail-intent',old?'old':'')}catch{}return gmailLogin()}cst('Sync stopped: '+e.message)}
+  finally{syncing=false;b.disabled=ob.disabled=false;b.textContent='↻ Sync Gmail';ob.textContent='Read older emails (all years)'}}
 $('#syncBtn').onclick=()=>sync();
+$('#oldBtn').onclick=()=>sync(null,false,true);
 
 $('#expBtn').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({subs,txns,cards},null,1)],{type:'application/json'}));a.download=`subscriptions-${iso(today)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
 $('#impF').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
@@ -413,7 +421,7 @@ $('#impF').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)
   catch{setStatus('That file is not a subscriptions backup.')}};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 autoAdd();render();
-const tk=gmailToken();if(tk.fresh){go('cards');sync(tk.token,true)}else if(tk.error){go('cards');cst('Gmail sign-in did not finish ('+tk.error+'). Try again.')}
+const tk=gmailToken();if(tk.fresh){const old=localStorage.getItem('gmail-intent')==='old';localStorage.removeItem('gmail-intent');go('cards');sync(tk.token,true,old)}else if(tk.error){go('cards');cst('Gmail sign-in did not finish ('+tk.error+'). Try again.')}
 }
 </script>
 </body>
