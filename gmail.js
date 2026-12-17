@@ -95,7 +95,7 @@ function parseOrder(subject, body, from) {
   var t = (String(subject || '') + ' . ' + String(body || '')).replace(/\s+/g, ' ');
   if (/refund|cancell?ed|cancellation|return (?:request|pickup)|has been returned/i.test(subject || '')) return null;
   var money = '\\s*[:\\-]?\\s*(?:\\([^)]{0,30}\\)\\s*)?(?:rs\\.?|inr|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)';
-  var labels = ['grand total', 'order total', 'total paid', 'amount paid', 'you paid', 'paid', 'total amount', 'bill total', 'net amount', 'amount payable', 'total'];
+  var labels = ['grand total', 'order total', 'total paid', 'amount paid', 'you paid', 'paid', 'total amount', 'bill total', 'net amount', 'amount payable', 'total payable', 'order value', 'you pay', 'final amount', 'to pay', 'total'];
   var am = null;
   for (var j = 0; j < labels.length && !am; j++) am = t.match(new RegExp('\\b' + labels[j] + money, 'i'));
   if (!am) return null;
@@ -201,7 +201,7 @@ async function gmailSync(token, after, known, onProgress, before) {
     } while (page && n < 2000); // caps one run at 2000 new mails of each kind; already-read ids are skipped, so the next run goes further back
     if (page) capped = true;
   }
-  var out = [], samples = [], bodies = {}, i = 0, done = 0, failed = null, orderIds = {};
+  var out = [], samples = [], bodies = {}, i = 0, done = 0, failed = null, orderIds = {}, stats = {};
   var dec = function (s) { return new DOMParser().parseFromString(s || '', 'text/html').documentElement.textContent; };
   var sample = function (p, from, text) {
     if (samples.length < 50 && (!p || p.merchant === 'Unknown' || samples.length < 15))
@@ -221,7 +221,11 @@ async function gmailSync(token, after, known, onProgress, before) {
         } else {
           var mo = await get('messages/' + job.id + '?format=full');
           var ho = {}; ((mo.payload && mo.payload.headers) || []).forEach(function (x) { ho[x.name.toLowerCase()] = x.value; });
-          var body = bodyText(mo.payload), o = parseOrder(ho.subject, body, ho.from);
+          var body = bodyText(mo.payload), o = parseOrder(ho.subject, body, ho.from), f = String(ho.from || '').toLowerCase();
+          var site = (SITES.filter(function (x) { return f.indexOf(x[1]) >= 0; })[0] || ['Other'])[0], st = stats[site] = stats[site] || [0, 0];
+          st[0]++; if (o) st[1]++;
+          // one unread order mail per app too, so a format the parser misses can be fixed
+          if (!o && !bodies['x' + site]) bodies['x' + site] = '=== ' + site + ' mail NOT read\n' + ((ho.subject || '') + '\n' + body).slice(0, 1800).replace(/\d{6,}/g, function (d) { return '…' + d.slice(-2); });
           // one full order mail per app goes into the samples, so its format can be tuned; long digit runs (phone, pin) are masked
           if (o && !bodies[o.merchant]) bodies[o.merchant] = '=== ' + o.merchant + ' order mail · found ₹' + o.amount + ' · items: ' + (o.items.join(' / ') || 'none') + '\n' + ((ho.subject || '') + '\n' + body).slice(0, 1800).replace(/\d{6,}/g, function (d) { return '…' + d.slice(-2); });
           var ok = o && !(o.orderId && orderIds[o.merchant + o.orderId]); // "placed" and "delivered" mails of one order count once
@@ -237,7 +241,7 @@ async function gmailSync(token, after, known, onProgress, before) {
   };
   await Promise.all([0, 1, 2, 3, 4, 5, 6, 7].map(worker));
   if (failed) throw failed;
-  return { txns: out, checked: jobs.length, samples: samples.concat(Object.keys(bodies).map(function (k) { return bodies[k]; })), capped: capped };
+  return { txns: out, checked: jobs.length, samples: samples.concat(Object.keys(bodies).map(function (k) { return bodies[k]; })), capped: capped, stats: stats };
 }
 
 if (typeof module !== 'undefined') module.exports = { parseAlert: parseAlert, parseOrder: parseOrder, merchantKey: merchantKey, detectSubs: detectSubs, categoryOf: categoryOf, appOf: appOf };

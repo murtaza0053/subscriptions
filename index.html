@@ -407,7 +407,7 @@ async function sync(token,fresh,old){
     if(old){if(!r.capped)gm.oldAll=true}else{if(!gm.lastSync)gm.oldest=from.getTime();gm.lastSync=Date.now()}
     store(TK,txns);store(GK,gm);try{localStorage.setItem('subs-debug',r.samples.join('\n'))}catch{}
     const n=autoAdd();syncing=false;render();
-    cst(`Found ${add.length} new spends in ${r.checked} emails${n?` · added ${n} subscription${n>1?'s':''}`:''}${r.capped?' · more left, tap again':''}`)}
+    cst(`Found ${add.length} new spends in ${r.checked} emails${n?` · added ${n} subscription${n>1?'s':''}`:''}${r.capped?' · more left, tap again':''}${Object.keys(r.stats).length?' · order mails read: '+Object.entries(r.stats).map(([k,v])=>`${k} ${v[1]}/${v[0]}`).join(', '):' · no app order mails found'}`)}
   catch(e){syncing=false;if(e.code==='auth'&&!fresh){try{localStorage.setItem('gmail-intent',old?'old':'')}catch{}return gmailLogin()}cst('Sync stopped: '+e.message)}
   finally{syncing=false;b.disabled=ob.disabled=false;b.textContent='↻ Sync Gmail';ob.textContent='Read older emails (all years)'}}
 $('#syncBtn').onclick=()=>sync();
