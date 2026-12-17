@@ -387,8 +387,13 @@ document.addEventListener('click',e=>{const t=e.target,a=n=>t.closest('['+n+']')
   else if(x=a('data-shop')){$('#hq').value=x.dataset.shop;hLimit=200;renderHist();$('#hist').scrollIntoView({behavior:'smooth'})}
   else if(x=a('data-hist')){dlg.close();hCard=x.dataset.hist;go('hist');renderHist()}
   else if(x=a('data-hide')){const k=x.dataset.hide;if(confirm('Remove '+cname(k)+' and hide its spends?')){cards[k]={...cards[k],hidden:true};store(CK,cards);dlg.close();render()}}
-  else if(t.id==='copyBtn'){navigator.clipboard.writeText(localStorage.getItem('subs-debug')||'No samples yet. Sync first.').then(()=>cst('Copied. Paste it in the chat with Claude.'),()=>cst('Could not copy.'))}
+  else if(t.id==='copyBtn')copySamples();
   else if(t.id==='moreBtn'){hLimit+=200;renderHist()}});
+// clipboard API can refuse (no focus, permission), so fall back to execCommand, then to a download
+function copySamples(){const txt=localStorage.getItem('subs-debug')||'No samples yet. Sync first.',n=txt.length;
+  const legacy=()=>{const ta=document.createElement('textarea');ta.value=txt;ta.style.position='fixed';ta.style.opacity='0';document.body.append(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch{}ta.remove();return ok};
+  const save=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain'}));a.download='subs-samples.txt';a.click();cst(`Could not copy, so saved subs-samples.txt (${n} chars) in Downloads.`)};
+  (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>cst(`Copied ${n} chars. Tell Claude.`),()=>legacy()?cst(`Copied ${n} chars. Tell Claude.`):save())}
 $('#hq').oninput=()=>{hLimit=200;renderHist()};
 
 // old=true reads everything before the first 12 months (all years), in runs of up to 2000 mails each
