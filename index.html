@@ -396,11 +396,11 @@ async function sync(token,fresh,old){
   if(!GMAIL.CLIENT_ID)return cst('Gmail sign-in is not set up in this app yet.');
   token=token||gmailToken().token;
   if(!token){try{localStorage.setItem('gmail-intent',old?'old':'')}catch{}return gmailLogin()}
-  syncing=true;const b=$('#syncBtn'),ob=$('#oldBtn');b.disabled=ob.disabled=true;(old?ob:b).textContent='Syncing…';
+  syncing=true;const b=$('#syncBtn'),ob=$('#oldBtn');b.disabled=ob.disabled=true;(old?ob:b).textContent='Syncing 0%';
   const fmt=d=>`${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}`;
   try{const from=old?new Date(2004,0,1):new Date(gm.lastSync?gm.lastSync-3*864e5:Date.now()-365*864e5);
     const before=old?new Date((gm.oldest||Date.now()-360*864e5)+864e5):null;
-    const r=await gmailSync(token,fmt(from),new Set(txns.map(t=>t.id)),(d,n)=>cst(`Reading email ${d} of ${n}…`),before&&fmt(before));
+    const r=await gmailSync(token,fmt(from),new Set(txns.map(t=>t.id)),(d,n)=>{const p=Math.floor(d*100/n)+'%';(old?ob:b).textContent='Syncing '+p;cst(`${p} done · email ${d} of ${n}`)},before&&fmt(before));
     const dk=t=>[t.last4,t.amount,merchantKey(t.merchant),new Date(t.date).toDateString()].join('|'),seen=new Set(txns.map(dk));
     const add=r.txns.filter(t=>!seen.has(dk(t))&&seen.add(dk(t))); // the same spend often arrives in two emails
     txns=txns.concat(add);markDups();
