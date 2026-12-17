@@ -30,6 +30,11 @@ for(const [sub,body,from,exp] of [
 ]){const o=parseOrder(sub,body,from),got=o?[o.merchant,o.amount,o.orderId].join(' '):'null';if(got!==exp){bad++;console.log('FAIL order',exp,'| got',got)}}
 const {appOf}=require('./gmail.js');
 for(const [m,a] of [['PAYU*MYNTRA','Myntra'],['BUNDL TECHNOLOGIES','Swiggy'],['Swiggy Instamart','Swiggy Instamart'],['AMAZON PAY INDIA','Amazon'],['Ajio','Ajio'],['GAURAV JEWELLERS',null]])if(appOf(m)!==a){bad++;console.log('FAIL appOf',m,appOf(m))}
+const {parseOrder:po}=require('./gmail.js');
+const myn=po('Your Myntra order has been placed','Hi Murtaza\nOrder ID: 1234567-8901234\nRoadster Men Black Slim Fit Jeans\nSize: 32 | Qty: 1\n₹1,299\nHRX by Hrithik Roshan Running Shoes\nSize: UK 9 Qty: 1\n₹2,199\nTotal Amount Rs. 3,498\nSold by: XYZ Retail','updates@myntra.com');
+if(!myn||myn.items.join(' / ')!=='Roadster Men Black Slim Fit Jeans / HRX by Hrithik Roshan Running Shoes'){bad++;console.log('FAIL items',myn&&myn.items)}
+const swg=po('Your Swiggy order was delivered','Order No: 178234567890\nChicken Biryani x 2 ₹500\nGulab Jamun x 1 ₹80\nGrand Total ₹ 610','noreply@swiggy.in');
+if(!swg||swg.items.join(' / ')!=='Chicken Biryani / Gulab Jamun'){bad++;console.log('FAIL swiggy items',swg&&swg.items)}
 // subscription detection: monthly same-amount repeats yes, big one-off repeats no
 const {detectSubs}=require('./gmail.js'),now=Date.UTC(2026,11,17),D=n=>now-n*864e5;
 const tx=[[2,499,'NETFLIX'],[33,499,'NETFLIX'],[63,499,'NETFLIX'],[10,95000,'GAURAV JEWELLERS'],[40,95000,'GAURAV JEWELLERS'],[5,640,'SWIGGY'],[90,1200,'SWIGGY'],[20,1499,'AMAZON PRIME'],[385,1499,'AMAZON PRIME']].map(([d,a,m],i)=>({id:'t'+i,date:D(d),amount:a,merchant:m,bank:'HDFC',last4:'1234'}));

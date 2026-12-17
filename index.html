@@ -126,6 +126,7 @@ button.pr{all:unset;box-sizing:border-box;display:grid;grid-template-columns:min
 button.pr:last-child{border:0}button.pr:focus-visible{outline:3px solid var(--mint)}
 .pr small{color:var(--mut);font-weight:500}.pr.on>span{color:var(--em);font-weight:800}
 :root[data-theme=dark] .pr.on>span{color:var(--mint)}
+.s.it{white-space:normal;color:var(--ink);opacity:.8}
 .more{width:100%;margin-top:10px;background:var(--card)}
 </style>
 </head>
@@ -181,7 +182,7 @@ button.pr:last-child{border:0}button.pr:focus-visible{outline:3px solid var(--mi
   <section class="sec"><h2 id="hAppH">By app</h2><div class="pm" id="hApps"></div></section>
   <section class="sec"><h2>Top places</h2><div class="pm" id="hTop"></div></section>
   <section class="sec"><h2>Purchase history</h2>
-    <div class="tools" style="padding-top:0"><input id="hq" type="search" placeholder="Search shop" aria-label="Search purchases"></div>
+    <div class="tools" style="padding-top:0"><input id="hq" type="search" placeholder="Search shop or item" aria-label="Search purchases"></div>
     <div id="hist"></div></section>
 </main>
 </div>
@@ -306,9 +307,9 @@ const visTx=()=>txns.filter(t=>!t.dup&&!cards[ckey(t)]?.hidden);
 function markDups(){const bank=txns.filter(t=>t.last4!=='orders'),used=new Set();
   for(const o of txns)if(o.last4==='orders'){o.dup=false;
     const b=bank.find(b=>!used.has(b.id)&&Math.abs(b.amount-o.amount)<=1&&Math.abs(b.date-o.date)<=3*864e5);
-    if(b){used.add(b.id);o.dup=true;b.merchant=o.merchant}}}
+    if(b){used.add(b.id);o.dup=true;b.merchant=o.merchant;if(o.items?.length)b.items=o.items}}}
 const cst=t=>{$('#cStatus').textContent=t};
-if(gm.pv!==PARSER_V){if(txns.length){txns=[];delete gm.lastSync;store(TK,txns)}gm.pv=PARSER_V;store(GK,gm)}
+if(gm.pv!==PARSER_V){if(txns.length){txns=[];delete gm.lastSync;delete gm.oldAll;delete gm.oldest;store(TK,txns)}gm.pv=PARSER_V;store(GK,gm)}
 markDups();
 
 function renderCards(){
@@ -344,15 +345,15 @@ function renderHist(){
   $('#hAppH').textContent=`By app · ${money(al.reduce((s,[,x])=>s+x.a,0))}`;
   $('#hApps').innerHTML=al.map(([a,x])=>`<button class="pr" data-shop="${esc(a)}"><span>${esc(a)} <small>· ${x.n} order${x.n>1?'s':''}${hMonth==='all'?'':' · '+esc(money(yr[a]))+' in 12 months'}</small></span><b>${esc(money(x.a))}</b><div class="tr"><i style="width:${(x.a/amx*100).toFixed(1)}%"></i></div></button>`).join('')||'<div class="none">No app spends in this period. Tap <b>All time</b> above to see all.</div>';
   const inCat=base.filter(t=>hCat==='all'||categoryOf(t.merchant)===hCat),ps={};
-  inCat.forEach(t=>{const k=merchantKey(t.merchant),x=ps[k]??={m:t.merchant,a:0,n:0};x.a+=t.amount;x.n++});
+  inCat.forEach(t=>{const nm=appOf(t.merchant)||t.merchant,k=merchantKey(nm),x=ps[k]??={m:nm,a:0,n:0};x.a+=t.amount;x.n++});
   const pl=Object.values(ps).sort((a,b)=>b.a-a.a).slice(0,8),pmx=pl[0]?.a||1;
   $('#hTop').innerHTML=pl.map(x=>`<button class="pr" data-shop="${esc(x.m)}"><span>${esc(x.m)} <small>· ${x.n}×</small></span><b>${esc(money(x.a))}</b><div class="tr"><i style="width:${(x.a/pmx*100).toFixed(1)}%"></i></div></button>`).join('')||'<div class="none">No spends here.</div>';
-  const q=$('#hq').value.trim().toLowerCase(),rows=inCat.filter(t=>!q||t.merchant.toLowerCase().includes(q)||(appOf(t.merchant)||'').toLowerCase()===q).sort((a,b)=>b.date-a.date),rt={};
+  const q=$('#hq').value.trim().toLowerCase(),rows=inCat.filter(t=>!q||t.merchant.toLowerCase().includes(q)||(t.items||[]).join(' ').toLowerCase().includes(q)||(appOf(t.merchant)||'').toLowerCase()===q).sort((a,b)=>b.date-a.date),rt={};
   rows.forEach(t=>{const m=ym(t.date);rt[m]=(rt[m]||0)+t.amount});
   let html='',cur=null;
   for(const t of rows.slice(0,hLimit)){const m=ym(t.date),d=new Date(t.date);
     if(m!==cur){html+=(cur===null?'':'</div>')+`<div class="mh"><span>${esc(mLabel(m,{month:'long',year:'numeric'}))}</span><span>${esc(money(rt[m]))}</span></div><div class="list">`;cur=m}
-    html+=`<div class="row" style="cursor:default"><span class="ic" style="--c:${color(merchantKey(t.merchant))}">${esc(t.merchant[0]||'?')}</span><span><div class="t">${esc(t.merchant)}</div><div class="s">${esc(d.toLocaleDateString('en-IN',{day:'numeric',month:'short'}))} · ${esc(categoryOf(t.merchant))} · ${esc(cname(ckey(t)))}</div></span><span class="r"><b>${esc(money(t.amount))}</b></span></div>`}
+    html+=`<div class="row" style="cursor:default"><span class="ic" style="--c:${color(merchantKey(appOf(t.merchant)||t.merchant))}">${esc((appOf(t.merchant)||t.merchant)[0]||'?')}</span><span><div class="t">${esc(appOf(t.merchant)||t.merchant)}</div><div class="s">${esc(d.toLocaleDateString('en-IN',{day:'numeric',month:'short'}))} · ${esc(categoryOf(t.merchant))} · ${esc(cname(ckey(t)))}</div>${t.items?.length?`<div class="s it">${esc(t.items.join(' · '))}</div>`:''}</span><span class="r"><b>${esc(money(t.amount))}</b></span></div>`}
   if(cur!==null)html+='</div>';
   if(rows.length>hLimit)html+=`<button class="more" id="moreBtn">Show more (${rows.length-hLimit} left)</button>`;
   $('#hist').innerHTML=html||'<div class="empty">No spends yet. Sync Gmail from the Cards tab.</div>';

@@ -47,7 +47,7 @@ function parseAlert(text, from) {
   return { amount: amount, last4: c ? c[1] : '????', bank: bank, merchant: merchant };
 }
 // Bump when parseAlert changes: the app then clears old spends and re-reads 12 months with the new rules.
-var PARSER_V = 4;
+var PARSER_V = 5;
 
 // Shopping / food / travel apps whose order or receipt emails count as spends. [name, sender domain]
 var SITES = [['Myntra', 'myntra.com'], ['Amazon', 'amazon.in'], ['Flipkart', 'flipkart.com'], ['Swiggy', 'swiggy.in'], ['Zomato', 'zomato.com'],
@@ -70,6 +70,24 @@ function appOf(m) {
   return null;
 }
 
+// Item names from an order mail's lines: a name sits before "Size:", "Qty:", "Quantity" or "x 2" on its line, or on the line above.
+// shortcut: generic guess, not per-app; tune per app from real samples ("Copy email samples").
+function orderItems(body) {
+  var lines = String(body || '').split(/\n+/).map(function (l) { return l.replace(/\s+/g, ' ').trim(); }).filter(Boolean), out = [];
+  var bad = /^(?:size|qty|quantity|price|total|sub ?total|mrp|discount|delivery|order|item|items|amount|rs\.?|inr|₹|seller|sold by|color|colour)\b|https?:|@|^\W*$|^[\d\s.,₹:x-]+$/i;
+  for (var i = 0; i < lines.length && out.length < 6; i++) {
+    var l = lines[i], m = l.match(/^(.{3,90}?)\s+(?:x|×)\s*\d+\b/i), name = '';
+    if (m) name = m[1];
+    else if (/\b(?:size|qty|quantity)\s*[:\-]?\s*\w/i.test(l)) {
+      name = l.replace(/\s*\|?\s*\b(?:size|qty|quantity)\b.*$/i, '').trim();
+      if (name.length < 4 && i > 0) name = lines[i - 1];
+    }
+    name = name.replace(/\s*(?:₹|rs\.?|inr)\s*[\d,.]+.*$/i, '').trim();
+    if (name.length >= 4 && name.length <= 90 && /[a-z]{3}/i.test(name) && !bad.test(name) && out.indexOf(name) < 0) out.push(name);
+  }
+  return out;
+}
+
 function parseOrder(subject, body, from) {
   var site = null, f = String(from || '').toLowerCase();
   for (var i = 0; i < SITES.length; i++) if (f.indexOf(SITES[i][1]) >= 0) { site = SITES[i][0]; break; }
@@ -85,7 +103,7 @@ function parseOrder(subject, body, from) {
   if (!(amount > 0)) return null;
   var id = t.match(/order\s*(?:id|no\.?|number|#)\s*[:\-]?\s*#?\s*([A-Z0-9][A-Z0-9\-]{5,})/i);
   if (site === 'Swiggy' && /instamart/i.test(t)) site = 'Swiggy Instamart';
-  return { amount: amount, merchant: site, orderId: id ? id[1] : '' };
+  return { amount: amount, merchant: site, orderId: id ? id[1] : '', items: orderItems(body) };
 }
 
 // Spend category from the shop name. Order matters: Instamart is groceries before Swiggy is food.
@@ -160,6 +178,8 @@ function bodyText(payload) {
     (p.parts || []).forEach(walk);
   })(payload);
   // DOMParser never runs scripts or loads images, so mail HTML is safe to read as text here
+  // block tags become line breaks so orderItems can read the mail line by line
+  html = html.replace(/<(?:br|\/p|\/div|\/tr|\/td|\/li|\/h\d)\b[^>]*>/gi, '\n');
   return (plain || new DOMParser().parseFromString(html, 'text/html').documentElement.textContent || '').slice(0, 8000);
 }
 
@@ -181,7 +201,7 @@ async function gmailSync(token, after, known, onProgress, before) {
     } while (page && n < 2000); // caps one run at 2000 new mails of each kind; already-read ids are skipped, so the next run goes further back
     if (page) capped = true;
   }
-  var out = [], samples = [], i = 0, done = 0, failed = null, orderIds = {};
+  var out = [], samples = [], bodies = {}, i = 0, done = 0, failed = null, orderIds = {};
   var dec = function (s) { return new DOMParser().parseFromString(s || '', 'text/html').documentElement.textContent; };
   var sample = function (p, from, text) {
     if (samples.length < 50 && (!p || p.merchant === 'Unknown' || samples.length < 15))
@@ -201,11 +221,13 @@ async function gmailSync(token, after, known, onProgress, before) {
         } else {
           var mo = await get('messages/' + job.id + '?format=full');
           var ho = {}; ((mo.payload && mo.payload.headers) || []).forEach(function (x) { ho[x.name.toLowerCase()] = x.value; });
-          var o = parseOrder(ho.subject, bodyText(mo.payload), ho.from);
+          var body = bodyText(mo.payload), o = parseOrder(ho.subject, body, ho.from);
+          // one full order mail per app goes into the samples, so its format can be tuned; long digit runs (phone, pin) are masked
+          if (o && !bodies[o.merchant]) bodies[o.merchant] = '=== ' + o.merchant + ' order mail · found ₹' + o.amount + ' · items: ' + (o.items.join(' / ') || 'none') + '\n' + ((ho.subject || '') + '\n' + body).slice(0, 1800).replace(/\d{6,}/g, function (d) { return '…' + d.slice(-2); });
           var ok = o && !(o.orderId && orderIds[o.merchant + o.orderId]); // "placed" and "delivered" mails of one order count once
           if (ok) {
             if (o.orderId) orderIds[o.merchant + o.orderId] = 1;
-            out.push({ id: job.id, date: Number(mo.internalDate), amount: o.amount, merchant: o.merchant, bank: 'Online', last4: 'orders', orderId: o.orderId });
+            out.push({ id: job.id, date: Number(mo.internalDate), amount: o.amount, merchant: o.merchant, bank: 'Online', last4: 'orders', orderId: o.orderId, items: o.items.map(function (x) { return x.slice(0, 80); }) });
           }
           sample(ok ? { bank: 'Order', amount: o.amount, merchant: o.merchant } : null, ho.from, (ho.subject || '') + ' . ' + dec(mo.snippet));
         }
@@ -215,7 +237,7 @@ async function gmailSync(token, after, known, onProgress, before) {
   };
   await Promise.all([0, 1, 2, 3, 4, 5, 6, 7].map(worker));
   if (failed) throw failed;
-  return { txns: out, checked: jobs.length, samples: samples, capped: capped };
+  return { txns: out, checked: jobs.length, samples: samples.concat(Object.keys(bodies).map(function (k) { return bodies[k]; })), capped: capped };
 }
 
 if (typeof module !== 'undefined') module.exports = { parseAlert: parseAlert, parseOrder: parseOrder, merchantKey: merchantKey, detectSubs: detectSubs, categoryOf: categoryOf, appOf: appOf };
