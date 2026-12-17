@@ -19,7 +19,9 @@ function parseAlert(text, from) {
   if (/payment (?:of .{0,30})?(?:has been )?received|credited to your|refund|revers|statement|due date|minimum amount due|reward points|declined|failed|otp|one time password/i.test(t)) return null;
   // paying a card bill from the bank is not a new spend: the card alerts already counted it
   if (/\bcred\b|card bill|cc ?payment|billdesk|credit card (?:bill )?payment/i.test(t)) return null;
-  var isCard = /credit card|card (?:no|ending)|card xx/i.test(t);
+  // bank marketing mails ("spend Rs.5000, get a voucher", "limit up to ₹5,00,000") are not spends
+  if (/offers?@|mailers|bankbazaar|communication|marketing|newsletter|promo/i.test(String(from || ''))) return null;
+  var isCard = /credit card|card (?:no|ending)|card xx/i.test(t) && /spent|used for|using your|transaction (?:of|alert)|debited|approved|txn|purchase|charged/i.test(t);
   var isAcct = !isCard && /debited|paid|sent|withdrawn/i.test(t) && /a\/c|acct|account|upi|vpa/i.test(t);
   if (!isCard && !isAcct) return null;
   var am = t.match(/(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)/i) || t.match(/debited (?:by|for)\s*([\d,]+(?:\.\d{1,2})?)/i);
@@ -47,7 +49,7 @@ function parseAlert(text, from) {
   return { amount: amount, last4: c ? c[1] : '????', bank: bank, merchant: merchant };
 }
 // Bump when parseAlert changes: the app then clears old spends and re-reads 12 months with the new rules.
-var PARSER_V = 6;
+var PARSER_V = 7;
 
 // Shopping / food / travel apps whose order or receipt emails count as spends. [name, sender domain]
 var SITES = [['Myntra', 'myntra.com'], ['Amazon', 'amazon.in'], ['Flipkart', 'flipkart.com'], ['Swiggy', 'swiggy.in'], ['Zomato', 'zomato.com'],

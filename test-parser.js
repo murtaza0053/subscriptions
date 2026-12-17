@@ -41,3 +41,12 @@ const tx=[[2,499,'NETFLIX'],[33,499,'NETFLIX'],[63,499,'NETFLIX'],[10,95000,'GAU
 const got=detectSubs(tx,now).map(x=>x.last.merchant+':'+x.cycle).sort().join(',');
 if(got!=='AMAZON PRIME:yearly,NETFLIX:monthly'){bad++;console.log('FAIL detectSubs got',got)}
 console.log(bad?bad+' failed':'all '+T.length+' pass');process.exit(bad?1:0);
+// bank promo mails must not become spends
+const G=require("./gmail.js");
+[['Get Flipkart e-Voucher on Your SBI Credit Card Spends. Spend a total of Rs.5000 or more on your SBI Credit Card XX1102', 'offers@offers.sbicard.com'],
+ ['Flipkart GRWM Sale Is ON! 10% off up to ₹750 on Flipkart with your IndusInd Bank Credit Card. Minimum spend ₹3000.', 'creditcards@indusind.com'],
+ ['Card xx0953, Rs.500 benefit on your Millennia Card now! Complete 4 transactions.', 'information@mailers.hdfcbank.bank.in'],
+ ['your BPCL SBI Card match is complete. limit up to ₹5,00000* — apply', 'creditcard+ratealert@bankbazaar.com']
+].forEach(function (c) { var r = G.parseAlert(c[0], c[1]); if (r) { console.log('FAIL promo read as spend:', c[1], r); process.exitCode = 1; } });
+var dm = G.parseOrder('Your Myntra exchange order item delivered.Please share feedback', 'Total paid\n₹1165.98\nYou saved\n₹7002.00', 'Myntra Updates <updates@myntra.com>');
+if (!dm || dm.amount !== 1165.98) { console.log('FAIL myntra total paid', dm); process.exitCode = 1; }
