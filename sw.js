@@ -1,5 +1,5 @@
 // Bump CACHE on every deploy so phones pick up the new files.
-const CACHE="subs-v14";
+const CACHE="subs-v15";
 const ASSETS=["./","index.html","gmail.js","manifest.webmanifest","icons/icon-192.png","icons/icon-512.png","icons/apple-touch-icon.png"];
 self.addEventListener("install",e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)));self.skipWaiting()});
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim()});

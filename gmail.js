@@ -108,6 +108,19 @@ function parseOrder(subject, body, from) {
   return { amount: amount, merchant: site, orderId: id ? id[1] : '', items: orderItems(body) };
 }
 
+// Apple "Your Subscription is Confirmed" mail -> {name, amount, cycle, next (Date), trial}.
+function parseAppleSub(subject, body) {
+  if (!/subscription (?:is )?confirm/i.test(subject || '')) return null;
+  var b = String(body || ''), app = b.match(/App:\s*([^\n]+?)(?:\s+-\s+https?:|\n|$)/i), offer = b.match(/following offer:\s*\n?\s*([^\n]+)/i);
+  var pr = b.match(/(?:renewal )?price:\s*(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d+)?)\s*\/\s*(year|month|week)/i);
+  if (!pr) return null;
+  var st = b.slice(pr.index).match(/starting\s+(\d{1,2} [A-Za-z]+ \d{4})/), name = (app ? app[1].split(':')[0] : offer ? offer[1] : 'Apple subscription').trim();
+  var amount = Number(pr[1].replace(/,/g, '')), cycle = pr[2].toLowerCase() === 'year' ? 'yearly' : 'monthly';
+  // shortcut: the app has no weekly cycle, so a weekly price is shown as ~4.3x per month; add a weekly cycle if it becomes common
+  if (pr[2].toLowerCase() === 'week') amount = Math.round(amount * 52 / 12);
+  return { name: name, amount: amount, cycle: cycle, next: st ? new Date(st[1]) : null, trial: /free trial|free for/i.test(b) };
+}
+
 // Spend category from the shop name. Order matters: Instamart is groceries before Swiggy is food.
 var CATS = [
   ['Groceries', /instamart|blinkit|zepto|bigbasket|big basket|dmart|jiomart|grofers|reliance fresh|reliance smart|spencer|nature.?s basket|more retail|milkbasket|country delight/i],
@@ -204,7 +217,7 @@ async function gmailSync(token, after, known, onProgress, before) {
     } while (page && n < 2000); // caps one run at 2000 new mails of each kind; already-read ids are skipped, so the next run goes further back
     if (page) capped = true;
   }
-  var out = [], samples = [], bodies = {}, i = 0, done = 0, failed = null, orderIds = {}, stats = {};
+  var out = [], samples = [], bodies = {}, i = 0, done = 0, failed = null, orderIds = {}, stats = {}, subsFound = [];
   var dec = function (s) { return new DOMParser().parseFromString(s || '', 'text/html').documentElement.textContent; };
   var sample = function (p, from, text) {
     if (samples.length < 50 && (!p || p.merchant === 'Unknown' || samples.length < 15))
@@ -224,7 +237,9 @@ async function gmailSync(token, after, known, onProgress, before) {
         } else {
           var mo = await get('messages/' + job.id + '?format=full');
           var ho = {}; ((mo.payload && mo.payload.headers) || []).forEach(function (x) { ho[x.name.toLowerCase()] = x.value; });
-          var body = bodyText(mo.payload), o = parseOrder(ho.subject, body, ho.from), f = String(ho.from || '').toLowerCase();
+          var body = bodyText(mo.payload), as = parseAppleSub(ho.subject, body);
+          if (as && /apple\.com/i.test(ho.from || '')) { as.date = Number(mo.internalDate); subsFound.push(as); onProgress(++done, jobs.length); continue; }
+          var o = parseOrder(ho.subject, body, ho.from), f = String(ho.from || '').toLowerCase();
           var site = (SITES.filter(function (x) { return f.indexOf(x[1]) >= 0; })[0] || ['Other'])[0], st = stats[site] = stats[site] || [0, 0];
           st[0]++; if (o) st[1]++;
           // one unread order mail per app too, so a format the parser misses can be fixed
@@ -244,7 +259,7 @@ async function gmailSync(token, after, known, onProgress, before) {
   };
   await Promise.all([0, 1, 2, 3, 4, 5, 6, 7].map(worker));
   if (failed) throw failed;
-  return { txns: out, checked: jobs.length, samples: samples.concat(Object.keys(bodies).map(function (k) { return bodies[k]; })), capped: capped, stats: stats };
+  return { txns: out, checked: jobs.length, samples: samples.concat(Object.keys(bodies).map(function (k) { return bodies[k]; })), capped: capped, stats: stats, subs: subsFound };
 }
 
-if (typeof module !== 'undefined') module.exports = { parseAlert: parseAlert, parseOrder: parseOrder, merchantKey: merchantKey, detectSubs: detectSubs, categoryOf: categoryOf, appOf: appOf };
+if (typeof module !== 'undefined') module.exports = { parseAlert: parseAlert, parseOrder: parseOrder, merchantKey: merchantKey, detectSubs: detectSubs, parseAppleSub: parseAppleSub, categoryOf: categoryOf, appOf: appOf };

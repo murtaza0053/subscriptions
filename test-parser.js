@@ -50,3 +50,6 @@ const G=require("./gmail.js");
 ].forEach(function (c) { var r = G.parseAlert(c[0], c[1]); if (r) { console.log('FAIL promo read as spend:', c[1], r); process.exitCode = 1; } });
 var dm = G.parseOrder('Your Myntra exchange order item delivered.Please share feedback', 'Total paid\n₹1165.98\nYou saved\n₹7002.00', 'Myntra Updates <updates@myntra.com>');
 if (!dm || dm.amount !== 1165.98) { console.log('FAIL myntra total paid', dm); process.exitCode = 1; }
+const ap=G.parseAppleSub('Your Subscription is Confirmed','Apple Subscription Confirmed\nDear Murtaza,\nYou have accepted the following offer:\nLafz Unabridged\nSubscription: Lafz 7 Day Free Trial\nApp: Lafz: Learn Urdu & Poetry - https://apps.apple.com/in/app/id63\nIntroductory Offer: Free for 1 week, starting 12 December 2026\nRenewal Price: ₹299.00/year, starting 19 December 2026\n');
+if(!ap||ap.name!=='Lafz'||ap.amount!==299||ap.cycle!=='yearly'||!ap.trial||ap.next.getDate()!==19){console.log('FAIL apple sub',ap);process.exitCode=1}
+if(G.parseAppleSub('Your receipt from Apple','Renewal Price: ₹99/month')){console.log('FAIL apple receipt read as sub');process.exitCode=1}

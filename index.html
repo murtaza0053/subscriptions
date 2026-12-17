@@ -365,6 +365,11 @@ function autoAdd(){const have=subs.map(x=>merchantKey(x.name).slice(0,5)),no=gm.
     const l=d.last,dt=new Date(l.date),m=d.cycle==='monthly'?1:12;
     subs.push({id:'auto-'+d.key,name:title(l.merchant),amount:l.amount,currency:'INR',cycle:d.cycle,status:'active',nextDate:iso(new Date(dt.getFullYear(),dt.getMonth()+m,dt.getDate())),payment:cname(ckey(l)),notes:'Found from your card spends',auto:d.key});n++}
   if(n)save();return n}
+// newest confirmation per app wins; deleted ones stay deleted via gm.no
+function addAppleSubs(list){let n=0;const no=gm.no||[];
+  for(const a of list.sort((x,y)=>y.date-x.date)){const key='apple '+merchantKey(a.name);if(no.includes(key)||subs.some(x=>x.auto===key))continue;
+    subs.push({id:'auto-'+key,name:a.name,amount:a.amount,currency:'INR',cycle:a.cycle,status:a.trial?'trial':'active',nextDate:a.next&&!isNaN(a.next)?iso(a.next):'',payment:'Apple',notes:'From Apple subscription email',auto:key});n++}
+  if(n)save();return n}
 function showCard(k){const ts=txns.filter(t=>ckey(t)===k);
   const m6=[0,1,2,3,4,5].map(i=>nowM-5+i).map(m=>[m,ts.filter(t=>ym(t.date)===m).reduce((s,t)=>s+t.amount,0)]),mx=Math.max(1,...m6.map(x=>x[1]));
   editing=null;frm.hidden=true;sheet.hidden=false;
@@ -411,7 +416,7 @@ async function sync(token,fresh,old){
     txns=txns.concat(add);markDups();
     if(old){if(!r.capped)gm.oldAll=true}else{if(!gm.lastSync)gm.oldest=from.getTime();gm.lastSync=Date.now()}
     store(TK,txns);store(GK,gm);try{localStorage.setItem('subs-debug',r.samples.join('\n'))}catch{}
-    const n=autoAdd();syncing=false;render();
+    const n=autoAdd()+addAppleSubs(r.subs);syncing=false;render();
     cst(`Found ${add.length} new spends in ${r.checked} emails${n?` · added ${n} subscription${n>1?'s':''}`:''}${r.capped?' · more left, tap again':''}${Object.keys(r.stats).length?' · order mails read: '+Object.entries(r.stats).map(([k,v])=>`${k} ${v[1]}/${v[0]}`).join(', '):' · no app order mails found'}`)}
   catch(e){syncing=false;if(e.code==='auth'&&!fresh){try{localStorage.setItem('gmail-intent',old?'old':'')}catch{}return gmailLogin()}cst('Sync stopped: '+e.message)}
   finally{syncing=false;b.disabled=ob.disabled=false;b.textContent='↻ Sync Gmail';ob.textContent='Read older emails (all years)'}}
