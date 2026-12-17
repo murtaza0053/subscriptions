@@ -47,7 +47,7 @@ function parseAlert(text, from) {
   return { amount: amount, last4: c ? c[1] : '????', bank: bank, merchant: merchant };
 }
 // Bump when parseAlert changes: the app then clears old spends and re-reads 12 months with the new rules.
-var PARSER_V = 5;
+var PARSER_V = 6;
 
 // Shopping / food / travel apps whose order or receipt emails count as spends. [name, sender domain]
 var SITES = [['Myntra', 'myntra.com'], ['Amazon', 'amazon.in'], ['Flipkart', 'flipkart.com'], ['Swiggy', 'swiggy.in'], ['Zomato', 'zomato.com'],
@@ -179,8 +179,9 @@ function bodyText(payload) {
   })(payload);
   // DOMParser never runs scripts or loads images, so mail HTML is safe to read as text here
   // block tags become line breaks so orderItems can read the mail line by line
-  html = html.replace(/<(?:br|\/p|\/div|\/tr|\/td|\/li|\/h\d)\b[^>]*>/gi, '\n');
-  return (plain || new DOMParser().parseFromString(html, 'text/html').documentElement.textContent || '').slice(0, 8000);
+  // <style>/<head> text is CSS, not mail text: it used to fill the 8000-char cut before the price
+  html = html.replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<(?:br|\/p|\/div|\/tr|\/td|\/li|\/h\d)\b[^>]*>/gi, '\n');
+  return (plain || new DOMParser().parseFromString(html, 'text/html').documentElement.textContent || '').replace(/[ \t\u00a0]+/g, ' ').replace(/\s*\n\s*/g, '\n').slice(0, 8000);
 }
 
 // Lists bank alerts and app order mails after a date (YYYY/MM/DD) and parses each. onProgress(done,total).
