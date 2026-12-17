@@ -118,6 +118,14 @@ header.sm{padding-bottom:18px}header.sm .big{padding-top:6px}
 .bars{display:flex;gap:6px;align-items:end;height:90px;margin:0 18px 14px}
 .bars div{flex:1;display:grid;gap:4px;justify-items:center;font-size:11px;color:var(--mut);height:100%;align-content:end}
 .bars i{display:block;width:100%;border-radius:6px 6px 2px 2px;background:var(--mint);min-height:2px}
+.trend{display:flex;gap:4px;align-items:end;height:96px;padding:2px 0 16px}
+.trend button{flex:1;display:grid;align-content:end;justify-items:center;gap:4px;height:100%;min-height:0;padding:0;border-radius:4px;font-size:10px;font-weight:600;color:rgb(255 255 255/.65)}
+.trend i{width:100%;border-radius:4px 4px 1px 1px;background:rgb(255 255 255/.22);min-height:3px}
+.trend [aria-pressed=true]{color:#fff}.trend [aria-pressed=true] i{background:var(--mint)}
+button.pr{all:unset;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;width:100%;padding:10px 0;border-bottom:1px solid var(--ln);cursor:pointer}
+button.pr:last-child{border:0}button.pr:focus-visible{outline:3px solid var(--mint)}
+.pr small{color:var(--mut);font-weight:500}.pr.on>span{color:var(--em);font-weight:800}
+:root[data-theme=dark] .pr.on>span{color:var(--mint)}
 .more{width:100%;margin-top:10px;background:var(--card)}
 </style>
 </head>
@@ -156,27 +164,31 @@ header.sm{padding-bottom:18px}header.sm .big{padding-top:6px}
 <main class="wrap">
   <p class="status" id="cStatus" style="margin-top:12px"></p>
   <div class="list" id="cards"></div>
-  <p class="foot">Cards are found from your bank's credit-card alert emails. Only the amount, the last 4 digits, the bank and the shop are kept, on this phone. Gmail is opened read-only.</p>
+  <p class="foot">Cards and bank accounts are found from your bank's card and UPI alert emails. Only the amount, the last 4 digits, the bank and the shop are kept, on this phone. Gmail is opened read-only.</p>
   <div class="tools"><button class="sec2" id="copyBtn" style="background:var(--card)">Copy email samples for Claude</button></div>
 </main>
 </div>
 
 <div id="v-hist" hidden>
 <header class="sm"><div class="wrap">
-  <div class="bar"><h1>History</h1></div>
-  <div class="big"><b id="hTot">—</b><span id="hTotL">in the list below</span></div>
+  <div class="bar"><h1>Spends</h1></div>
+  <div class="big"><b id="hTot">—</b><span id="hTotL"></span></div>
+  <div class="trend" id="hTrend"></div>
 </div></header>
 <main class="wrap">
   <div class="chips" id="hChips"></div>
-  <div class="tools"><input id="hq" type="search" placeholder="Search shop" aria-label="Search history"></div>
-  <div id="hist"></div>
+  <section class="sec"><h2 id="hCatH">By category</h2><div class="pm" id="hCats"></div></section>
+  <section class="sec"><h2>Top places</h2><div class="pm" id="hTop"></div></section>
+  <section class="sec"><h2>Purchase history</h2>
+    <div class="tools" style="padding-top:0"><input id="hq" type="search" placeholder="Search shop" aria-label="Search purchases"></div>
+    <div id="hist"></div></section>
 </main>
 </div>
 
 <nav class="tabbar" aria-label="Sections">
   <button data-v="subs" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-4.5M4 13a8 8 0 0 0 14.6 4.5"/><path d="M5 3v4h4M19 21v-4h-4"/></svg>Subscriptions</button>
   <button data-v="cards"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/></svg>Cards</button>
-  <button data-v="hist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>History</button>
+  <button data-v="hist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Spends</button>
 </nav>
 <datalist id="cardList"></datalist>
 
@@ -280,7 +292,7 @@ $('#delBtn').onclick=()=>{if(!confirm('Delete '+editing.name+'?'))return;if(edit
 const KEY='subs-v1',TK='subs-txns-v1',CK='subs-cards-v1',GK='subs-gmail-v1';
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{setStatus('Phone storage is full. Take a backup.');return false}};
-let txns=load(TK,[]),cards=load(CK,{}),gm=load(GK,{}),hCard='all',hLimit=200,syncing=false;
+let txns=load(TK,[]),cards=load(CK,{}),gm=load(GK,{}),hCard='all',hLimit=200,syncing=false,hMonth=null,hCat='all';
 subs=load(KEY,[]);
 const save=()=>{if(store(KEY,subs))setStatus(`${subs.length} saved on this iPhone`)};
 setStatus(subs.length?`${subs.length} saved on this iPhone`:'');
@@ -300,19 +312,35 @@ function renderCards(){
   $('#cardList').innerHTML=list.map(c=>`<option value="${esc(cname(c.k))}">`).join('');
   if(!syncing)cst(`Gmail synced: ${gm.lastSync?new Date(gm.lastSync).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'never'} · ${txns.length} card spends saved`);
 }
+const mLabel=(m,o)=>new Date(Math.floor(m/12),m%12).toLocaleDateString('en-IN',o);
+// month (or all time) and card pick the spends; categories and top places sum them; the list also filters by category and search
 function renderHist(){
-  const q=$('#hq').value.trim().toLowerCase(),ks=[...new Set(visTx().map(ckey))];
-  $('#hChips').innerHTML=[['all','All cards'],...ks.map(k=>[k,cname(k)])].map(([k,l])=>`<button data-hc="${esc(k)}" aria-pressed="${hCard===k}">${esc(l)}</button>`).join('');
-  const rows=visTx().filter(t=>(hCard==='all'||ckey(t)===hCard)&&(!q||t.merchant.toLowerCase().includes(q))).sort((a,b)=>b.date-a.date);
-  $('#hTot').textContent=money(rows.reduce((s,t)=>s+t.amount,0));$('#hTotL').textContent=`${rows.length} spends${hCard==='all'?'':' on '+cname(hCard)}`;
-  const mt={};rows.forEach(t=>{const m=ym(t.date);mt[m]=(mt[m]||0)+t.amount});
+  const all=visTx(),ks=[...new Set(all.map(ckey))],months=[...Array(12)].map((_,i)=>nowM-11+i);
+  if(hMonth===null)hMonth=nowM;
+  const byCard=all.filter(t=>hCard==='all'||ckey(t)===hCard),mt={};byCard.forEach(t=>{const m=ym(t.date);mt[m]=(mt[m]||0)+t.amount});
+  const mx=Math.max(1,...months.map(m=>mt[m]||0));
+  $('#hTrend').innerHTML=months.map(m=>`<button data-hm="${m}" aria-pressed="${hMonth===m}" aria-label="${esc(mLabel(m,{month:'long',year:'numeric'}))}: ${esc(money(mt[m]||0))}"><i style="height:${((mt[m]||0)/mx*62).toFixed(0)}px"></i>${esc(mLabel(m,{month:'narrow'}))}</button>`).join('');
+  $('#hChips').innerHTML=[['all','All cards & UPI'],...ks.map(k=>[k,cname(k)])].map(([k,l])=>`<button data-hc="${esc(k)}" aria-pressed="${hCard===k}">${esc(l)}</button>`).join('')+`<button data-hm="all" aria-pressed="${hMonth==='all'}">All time</button>`;
+  const base=byCard.filter(t=>hMonth==='all'||ym(t.date)===hMonth),tot=base.reduce((s,t)=>s+t.amount,0);
+  $('#hTot').textContent=money(tot);
+  $('#hTotL').textContent=`${hMonth==='all'?'all time':'in '+mLabel(hMonth,{month:'long',year:'numeric'})} · ${base.length} spends${hCard==='all'?'':' · '+cname(hCard)}`;
+  const cs={};base.forEach(t=>{const c=categoryOf(t.merchant),x=cs[c]??={a:0,n:0};x.a+=t.amount;x.n++});
+  const cl=Object.entries(cs).sort((a,b)=>b[1].a-a[1].a),cmx=cl[0]?.[1].a||1;
+  $('#hCats').innerHTML=cl.map(([c,x])=>`<button class="pr ${hCat===c?'on':''}" data-cat="${esc(c)}" aria-pressed="${hCat===c}"><span>${esc(c)} <small>· ${x.n} · ${Math.round(x.a/tot*100)}%</small></span><b>${esc(money(x.a))}</b><div class="tr"><i style="width:${(x.a/cmx*100).toFixed(1)}%"></i></div></button>`).join('')||'<div class="none">No spends here.</div>';
+  $('#hCatH').textContent=hCat==='all'?'By category':`By category · showing ${hCat} (tap again for all)`;
+  const inCat=base.filter(t=>hCat==='all'||categoryOf(t.merchant)===hCat),ps={};
+  inCat.forEach(t=>{const k=merchantKey(t.merchant),x=ps[k]??={m:t.merchant,a:0,n:0};x.a+=t.amount;x.n++});
+  const pl=Object.values(ps).sort((a,b)=>b.a-a.a).slice(0,8),pmx=pl[0]?.a||1;
+  $('#hTop').innerHTML=pl.map(x=>`<button class="pr" data-shop="${esc(x.m)}"><span>${esc(x.m)} <small>· ${x.n}×</small></span><b>${esc(money(x.a))}</b><div class="tr"><i style="width:${(x.a/pmx*100).toFixed(1)}%"></i></div></button>`).join('')||'<div class="none">No spends here.</div>';
+  const q=$('#hq').value.trim().toLowerCase(),rows=inCat.filter(t=>!q||t.merchant.toLowerCase().includes(q)).sort((a,b)=>b.date-a.date),rt={};
+  rows.forEach(t=>{const m=ym(t.date);rt[m]=(rt[m]||0)+t.amount});
   let html='',cur=null;
   for(const t of rows.slice(0,hLimit)){const m=ym(t.date),d=new Date(t.date);
-    if(m!==cur){html+=(cur===null?'':'</div>')+`<div class="mh"><span>${esc(d.toLocaleDateString('en-IN',{month:'long',year:'numeric'}))}</span><span>${esc(money(mt[m]))}</span></div><div class="list">`;cur=m}
-    html+=`<div class="row" style="cursor:default"><span class="ic" style="--c:${color(merchantKey(t.merchant))}">${esc(t.merchant[0]||'?')}</span><span><div class="t">${esc(t.merchant)}</div><div class="s">${esc(d.toLocaleDateString('en-IN',{day:'numeric',month:'short'}))} · ${esc(cname(ckey(t)))}</div></span><span class="r"><b>${esc(money(t.amount))}</b></span></div>`}
+    if(m!==cur){html+=(cur===null?'':'</div>')+`<div class="mh"><span>${esc(mLabel(m,{month:'long',year:'numeric'}))}</span><span>${esc(money(rt[m]))}</span></div><div class="list">`;cur=m}
+    html+=`<div class="row" style="cursor:default"><span class="ic" style="--c:${color(merchantKey(t.merchant))}">${esc(t.merchant[0]||'?')}</span><span><div class="t">${esc(t.merchant)}</div><div class="s">${esc(d.toLocaleDateString('en-IN',{day:'numeric',month:'short'}))} · ${esc(categoryOf(t.merchant))} · ${esc(cname(ckey(t)))}</div></span><span class="r"><b>${esc(money(t.amount))}</b></span></div>`}
   if(cur!==null)html+='</div>';
   if(rows.length>hLimit)html+=`<button class="more" id="moreBtn">Show more (${rows.length-hLimit} left)</button>`;
-  $('#hist').innerHTML=html||'<div class="empty">No card spends yet. Sync Gmail from the Cards tab.</div>';
+  $('#hist').innerHTML=html||'<div class="empty">No spends yet. Sync Gmail from the Cards tab.</div>';
 }
 const title=x=>x.toLowerCase().replace(/\b\w/g,c=>c.toUpperCase());
 // puts repeating card spends straight into the list; ones you delete are remembered in gm.no and never come back
@@ -338,6 +366,9 @@ document.addEventListener('click',e=>{const t=e.target,a=n=>t.closest('['+n+']')
   if(x=a('data-v'))go(x.dataset.v);
   else if(x=a('data-card'))showCard(x.dataset.card);
   else if(x=a('data-hc')){hCard=x.dataset.hc;hLimit=200;renderHist()}
+  else if(x=a('data-hm')){const m=x.dataset.hm==='all'?'all':+x.dataset.hm;hMonth=hMonth===m&&m!=='all'?'all':m;hLimit=200;renderHist()}
+  else if(x=a('data-cat')){hCat=hCat===x.dataset.cat?'all':x.dataset.cat;hLimit=200;renderHist()}
+  else if(x=a('data-shop')){$('#hq').value=x.dataset.shop;hLimit=200;renderHist();$('#hist').scrollIntoView({behavior:'smooth'})}
   else if(x=a('data-hist')){dlg.close();hCard=x.dataset.hist;go('hist');renderHist()}
   else if(x=a('data-hide')){const k=x.dataset.hide;if(confirm('Remove '+cname(k)+' and hide its spends?')){cards[k]={...cards[k],hidden:true};store(CK,cards);dlg.close();render()}}
   else if(t.id==='copyBtn'){navigator.clipboard.writeText(localStorage.getItem('subs-debug')||'No samples yet. Sync first.').then(()=>cst('Copied. Paste it in the chat with Claude.'),()=>cst('Could not copy.'))}

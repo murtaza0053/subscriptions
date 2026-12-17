@@ -4,20 +4,25 @@
 var GMAIL = {
   CLIENT_ID: '407882813884-l0lktdc75s09vbd0s661hppb0a81q5e1.apps.googleusercontent.com', // Google Cloud → Credentials → OAuth client ID (Web). Public value, safe to commit.
   SCOPE: 'https://www.googleapis.com/auth/gmail.readonly',
-  QUERY: '"credit card" (spent OR debited OR used OR transaction OR txn OR purchase) -statement -"payment received" -"payment of"'
+  QUERY: '{("credit card" (spent OR debited OR used OR transaction OR txn OR purchase)) (debited (UPI OR VPA OR "a/c" OR account OR acct))} -statement -"payment received"'
 };
 
-var BANKS = [['HDFC', /hdfc/i], ['ICICI', /icici/i], ['SBI', /sbi ?card|state bank/i], ['Axis', /axis/i], ['Kotak', /kotak/i],
+var BANKS = [['HDFC', /hdfc/i], ['ICICI', /icici/i], ['SBI', /sbi ?card|state bank|\bsbi\b/i], ['Axis', /axis/i], ['Kotak', /kotak/i],
   ['AU', /\bau (?:small finance )?bank|aubank/i], ['IDFC', /idfc/i], ['OneCard', /one ?card/i], ['Amex', /american express|amex/i],
   ['RBL', /\brbl/i], ['Yes', /yes ?bank/i], ['IndusInd', /indusind/i], ['HSBC', /hsbc/i], ['Federal', /federal bank/i],
   ['BOB', /bob ?card|bank of baroda/i], ['Citi', /citi ?bank/i], ['SC', /standard chartered/i]];
 
-// One alert email (subject + snippet) → {amount,last4,bank,merchant} or null when it isn't a card spend.
+// One alert email (subject + snippet) → {amount,last4,bank,merchant} or null when it isn't a spend.
+// Card spends keep the card's last 4; UPI / account debits get last4 "a/c 1234" so they list as their own account.
 function parseAlert(text, from) {
   var t = String(text || '').replace(/\s+/g, ' ');
-  if (!/credit card|card (?:no|ending)|card xx/i.test(t)) return null;
-  if (/payment (?:of .{0,30})?(?:has been )?received|credited to your|refund|revers|statement|due date|minimum amount due|reward points|declined|otp|one time password/i.test(t)) return null;
-  var am = t.match(/(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)/i);
+  if (/payment (?:of .{0,30})?(?:has been )?received|credited to your|refund|revers|statement|due date|minimum amount due|reward points|declined|failed|otp|one time password/i.test(t)) return null;
+  // paying a card bill from the bank is not a new spend: the card alerts already counted it
+  if (/\bcred\b|card bill|cc ?payment|billdesk|credit card (?:bill )?payment/i.test(t)) return null;
+  var isCard = /credit card|card (?:no|ending)|card xx/i.test(t);
+  var isAcct = !isCard && /debited|paid|sent|withdrawn/i.test(t) && /a\/c|acct|account|upi|vpa/i.test(t);
+  if (!isCard && !isAcct) return null;
+  var am = t.match(/(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)/i) || t.match(/debited (?:by|for)\s*([\d,]+(?:\.\d{1,2})?)/i);
   if (!am) return null;
   var amount = Number(am[1].replace(/,/g, ''));
   if (!(amount > 0)) return null;
@@ -25,6 +30,14 @@ function parseAlert(text, from) {
   var src = String(from || '') + ' ' + t, bank = 'Card';
   for (var i = 0; i < BANKS.length; i++) if (BANKS[i][1].test(src)) { bank = BANKS[i][0]; break; }
   // "Info:" needs its colon, else "inform you that" matched; a shop name stops at the next verb/date word.
+  if (isAcct) {
+    var ac = t.match(/(?:a\/c|acct|account)\s*(?:no\.?\s*)?[x*•]*\s*(\d{3,6})\b/i);
+    var um = t.match(/\bvpa\s+[\w.\-]+@[\w.]+\s+([A-Za-z][A-Za-z0-9 .&'-]{1,30}?)(?=\s+on\b|\.|$)/i) ||
+      t.match(/;\s*([^;]{2,40}?)\s+credited/i) || t.match(/\btrf to\s+(.{2,40}?)\s+ref/i) ||
+      t.match(/\bto\s+(?!(?:inform|you|your|the|vpa|a\/c|account)\b)([A-Za-z][\w .&'-]{1,40}?)(?=\s+on\b|\s+ref|\s+upi|\.|$)/i) ||
+      t.match(/\bvpa\s+([\w.\-]+)@/i);
+    return { amount: amount, last4: 'a/c ' + (ac ? ac[1].slice(-4) : '????'), bank: bank, merchant: um ? um[1].trim() : 'UPI payment' };
+  }
   var stop = '(?=\\s+(?:on|is|was|has|have|for|dated|via|using|ref|txn|with|from|avl|available)\\b|\\s+at\\s+\\d|\\.\\s|\\.$|,|;|$)';
   var m = t.match(/\binfo\s*[:\-]\s*([^.]{2,40}?)(?:\.|$)/i) ||
     t.match(/merchant(?: name)?\s*:?\s*(.{2,40}?)(?:\s+(?:axis|on|date|transaction|available|amount)\b|\.|$)/i) ||
@@ -34,7 +47,20 @@ function parseAlert(text, from) {
   return { amount: amount, last4: c ? c[1] : '????', bank: bank, merchant: merchant };
 }
 // Bump when parseAlert changes: the app then clears old spends and re-reads 12 months with the new rules.
-var PARSER_V = 2;
+var PARSER_V = 3;
+
+// Spend category from the shop name. Order matters: Instamart is groceries before Swiggy is food.
+var CATS = [
+  ['Groceries', /instamart|blinkit|zepto|bigbasket|big basket|dmart|jiomart|grofers|reliance fresh|reliance smart|spencer|nature.?s basket|more retail|milkbasket|country delight/i],
+  ['Food', /swiggy|zomato|eatsure|domino|pizza|mcdonald|kfc|burger|starbucks|cafe|coffee|restaurant|dining|food|bakery|biryani|chai|haldiram|dunkin|subway|faasos|box8|sweets|dhaba|kitchen|barbeque|bbq/i],
+  ['Clothes', /myntra|ajio|max fashion|zara|\bh ?& ?m\b|westside|pantaloon|lifestyle|trends|uniqlo|levi|puma|nike|adidas|bewakoof|snitch|fabindia|manyavar|tata ?cliq|souled store|biba|w for woman|allen solly|van heusen|peter england|raymond|shoppers stop|vishal mega/i],
+  ['Entertainment', /netflix|prime video|amazon prime|hotstar|spotify|youtube|apple|google play|bookmyshow|pvr|inox|sony ?liv|zee5|jio ?cinema|claude|anthropic|openai|chatgpt|steam|playstation|xbox/i],
+  ['Shopping', /amazon|flipkart|meesho|nykaa|croma|reliance digital|vijay sales|tata neu|ikea|decathlon|snapdeal|pepperfry|lenskart|boat|firstcry|purplle/i],
+  ['Travel & fuel', /uber|\bola\b|rapido|irctc|makemytrip|goibibo|indigo|air ?india|akasa|vistara|redbus|fuel|petrol|hpcl|bpcl|iocl|indian ?oil|\bshell\b|fastag|metro|cleartrip|ixigo|yatra|parking/i],
+  ['Bills & recharge', /airtel|\bjio\b|vodafone|\bvi\b|bsnl|electric|bescom|mseb|msedcl|tata power|adani|torrent power|\bgas\b|broadband|fibernet|recharge|\bbill/i],
+  ['Health', /pharm|apollo|medplus|1mg|netmeds|hospital|clinic|diagnostic|\blab|health|medical|chemist|cult\.?fit|gym/i],
+  ['Jewellery', /jewel|tanishq|kalyan|malabar|caratlane|bluestone|senco/i]];
+function categoryOf(m) { for (var i = 0; i < CATS.length; i++) if (CATS[i][1].test(m)) return CATS[i][0]; return 'Other'; }
 
 // Spends that repeat like a subscription: same shop, same amount (±10%), monthly or yearly.
 function detectSubs(txns, now) {
@@ -114,4 +140,4 @@ async function gmailSync(token, after, known, onProgress) {
   return { txns: out, checked: ids.length, samples: samples };
 }
 
-if (typeof module !== 'undefined') module.exports = { parseAlert: parseAlert, merchantKey: merchantKey, detectSubs: detectSubs };
+if (typeof module !== 'undefined') module.exports = { parseAlert: parseAlert, merchantKey: merchantKey, detectSubs: detectSubs, categoryOf: categoryOf };
